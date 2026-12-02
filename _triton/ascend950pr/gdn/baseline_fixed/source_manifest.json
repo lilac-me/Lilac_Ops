@@ -1,0 +1,17 @@
+{
+  "version": "NaN correctness fix, 2026-12-02",
+  "validation_status": "comparison baseline: finite outputs, but dg fails strict FP32 elementwise validation on all 64 cases",
+  "selection": "GDN entry point, transitive relative Python imports, and package initializers; source bytes unchanged",
+  "sha256": {
+    "__init__.py": "54590d4ae1943ef401a031504dc0ac6917d6a0e39c22864b64dbdfae8d4f725e",
+    "chunk_gated_delta_rule_mm.py": "c567bd45e75849566bd8604b4c1a450311268cf3b3413ccf8cd36ab4830a5794",
+    "triton/__init__.py": "ded44e84afffa4926d604c36c65406363761c3f9693c6dfb0c4af3d88edcbd97",
+    "triton/chunk_delta_h.py": "6ea3a5c1075c14ecd864bd464455dd6acf68b9e1b4b42a2a84be351d336e8237",
+    "triton/chunk_o.py": "ad97e17088abfcd18f26e5666995da872bf8e0f7f8cea3f36060855decac234c",
+    "triton/chunk_scaled_dot_kkt.py": "a7ac3ed966d887624fddc6e4bc25e77014762acefa2a050515f3f8993000261f",
+    "triton/cumsum.py": "ddba896ae5bf416fceac40f0124c177782e55bd4cbb6e1a99611a2dcc6e854a8",
+    "triton/solve_tril.py": "52b3d59cf7fdf0a4004265ff571ac6a89eeb8822815b85d1434c349c4314649a",
+    "triton/utils.py": "c422d015e7caa78cf0756a0fb8bc7583dab3ac94c2bea0f61e4a1b0eba34126a",
+    "triton/wy_fast.py": "2e51ba6f5d6d2a410da85c491dd5f77a26091284b29c52fced674a52c9a9b5f4"
+  }
+}
