@@ -19,7 +19,7 @@ CANNBot model-infer-optimize 公开资料显示两条流程：基础流程从模
 
 ## 2. 第一版范围
 
-仅支持已跑通的 vLLM-Ascend 服务（单机、固定 TP/DP/EP、固定模型版本与精度）；默认不改并行、量化、图模式和模型结构。原生 CANN 与 Triton 热点采用训练分支一致的实现语言原则；第一版按固定候选单批优化、整服务一次回归，后续才考虑多轮 SOTA、PD 分离、系统级调度等。
+围绕已跑通的 vLLM-Ascend 服务，按用户指定模型/精度选择运行配置后冻结基线。按 prefill/decode/mixed 自动找热点，一次一个算子或最小融合组，用原版 CANNBot 优化并保留有效分支，再测整网组合。授权内恢复异常，按用户探索边界结束。PD 分离、量化、系统级调度等不自动纳入本轮算子任务。执行以 [主 skill](../skills/agentloop-infer-opt/SKILL.md) 为准。
 
 流程：启动原服务 → 健康及精度基线 → 无 profiler 压测 → 独立 profiling 场景 → 热点/组件分析 → 按目标和实现语言路由 → CANNBot 生成/优化 → 独立候选精度与性能验证 → 隔离集成 → 重启相同服务 → 同 workload 回归 → 保留或回滚。
 
@@ -38,7 +38,8 @@ profiling 不使用训练的 optimizer step：以请求阶段、worker/model exe
 | Prefill MatMul/GMM | 实际形态 MFU、latency | Triton 或 Ascend C 对应插件 |
 | Decode MatMul/GMM | latency、有效带宽、小 M 效率；仅在计算受限时以 MFU 为主 | 同上 |
 | 连续 Vector | 同语言合法融合、中间访存及 launch 降低 | 同上 |
-| Attention/KVCache | KV 访存、layout、paged attention、实际长度、latency | 先复用 model-infer-kvcache / 现有 fused kernel，缺失时按语言生成 |
+| Attention 计算（含稀疏/已有融合核） | 实际形态 latency、KV 访存、layout、数据复用 | 按实测热点交给对应语言插件优化；现有实现作为完整性能基线 |
+| KVCache 系统管理 | 分配、池化、跨请求复用 | model-infer-kvcache 等专项能力；不与 attention 计算核混为一类 |
 | Host/调度/通信 | critical-path、排队、bubble、Overlap | model-infer 专项 Skill；不强行派给算子生成器 |
 
 实际 Triton 使用 triton-op-generator；确认 Ascend C 或 CANN 原生 compute dispatch，优先 tilelang2ascendc-ops-generator（内建源码不可见则基于真实 reference 生成等价实现）；混合语言默认拆分，跨语言须另行证明收益及可行性；未知实现先回查 dispatch。Core 类型不等于语言。相邻 Vector 不等于合法融合，仍要检查数据依赖、别名、外部消费者、layout、KV cache 原地写入、量化尺度、图捕获兼容和跨请求隔离。只优化当前生产形态，不以极限大 M 的 MFU 代替真实小 M 性能。算子性能分母为真实原始实现/完整序列，精度 reference 单独维护。
@@ -60,6 +61,6 @@ Prefill：TTFT、输入 tokens/s；Decode：TPOT/ITL、输出 tokens/s；混合�
 建议代码布局：plugins/ops/engine/inference_backend/{base.py,vllm_ascend.py,metrics.py}、infer_hotspot.py；公共 analyzer/router 继续复用；具体文件及调用待核对上游后再实现。
 
 
-## 端到端收益硬门禁
+## 分层结果与整网对照
 
-单算子收益不是交付目标；只有同真实 workload 下整网主指标出现超过噪声且达到预设最低门槛的正收益，精度及保护指标同时通过，才计入有效优化。无整网收益、退化或未验证均不得作为优化成功交付。正式验收使用 AISBench。详见 [端到端收益验收](e2e-acceptance.md)。
+单算子适用点、阶段分支和整网组合分别记录。正确且在实际模式下有收益的局部/阶段结果独立保留；整网收益只能由同配置 AISBench 对照得出。保护指标、波动判断、接入范围和回退统一遵循 [验证与收益记录](e2e-acceptance.md)，不另设固定收益门槛。

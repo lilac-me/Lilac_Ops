@@ -1,4 +1,4 @@
-"""Training profiling data contract for CANNBot hand-off (no torch dependency)."""
+"""Device profiling data contract for CANNBot hand-off (no torch dependency)."""
 import csv
 import json
 import math

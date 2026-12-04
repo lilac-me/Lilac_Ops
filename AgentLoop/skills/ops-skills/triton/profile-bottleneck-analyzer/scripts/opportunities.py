@@ -3,6 +3,7 @@ import csv
 import math
 import re
 from collections import defaultdict
+from decimal import Decimal
 
 MATMUL = re.compile(r"matmul|mat_mul|gemm|grouped[_ ]?mm|batch[_ ]?mm|(?:^|_)bmm(?:_|$)", re.I)
 VECTOR = re.compile(r"gelu|silu|swish|relu|sigmoid|tanh|exp|rsqrt|sqrt|cast|add|sub|mul|div|clamp|maximum|minimum|square|neg|activation", re.I)
@@ -27,6 +28,35 @@ def known(value):
     return bool(value and value.lower() not in ("n/a", "none", "-", "nan"))
 
 
+def compatible_operand(producer, consumer):
+    """Shape/dtype hint only; flattened binary operands still need dataflow review."""
+    def operands(shapes, dtypes):
+        shapes = shapes.strip('"').split(";")
+        dtypes = dtypes.strip('"').split(";")
+        if len(shapes) != len(dtypes):
+            return []
+        result = []
+        for shape, dtype in zip(shapes, dtypes):
+            dims = tuple(x.strip() for x in shape.split(","))
+            if dims and all(x.isdecimal() and int(x) > 0 for x in dims) and known(dtype):
+                result.append((tuple(map(int, dims)), dtype))
+        return result
+    outputs = operands(producer["output_shape"], producer["output_dtype"])
+    if len(outputs) != 1:
+        return None
+    shape, dtype = outputs[0]
+    for other, other_dtype in operands(consumer["shape"], consumer["dtype"]):
+        if dtype != other_dtype:
+            continue
+        exact = shape == other
+        flattened = (len(shape) == 1 or len(other) == 1) and math.prod(shape) == math.prod(other)
+        if exact or flattened:
+            return {"kind": "same_shape" if exact else "flattened_same_numel",
+                    "producer_shape": shape, "consumer_operand_shape": other, "dtype": dtype,
+                    "dependency_proven": False}
+    return None
+
+
 def identify(path, steps, threshold=0.03, max_gap_us=5.0, max_shapes=5):
     steady = {str(int(s)) for s in steps}
     totals = defaultdict(float)
@@ -34,6 +64,8 @@ def identify(path, steps, threshold=0.03, max_gap_us=5.0, max_shapes=5):
     native_ops = defaultdict(list)
     streams = defaultdict(list)
     missing_timing = False
+    unlocated_compute = False
+    communication_summaries = 0
     with open(path, encoding="utf-8-sig", newline="") as f:
         for raw in csv.DictReader(f):
             r = norm(raw)
@@ -50,6 +82,8 @@ def identify(path, steps, threshold=0.03, max_gap_us=5.0, max_shapes=5):
             stream = r.get("Stream ID", "")
             item = {"name": name, "type": kind, "step": step, "stream": stream,
                     "start_us": start, "duration_us": dur, "shape": shape, "dtype": dtype,
+                    "start_time_text": r.get("Start Time(us)", r.get("Task Start Time(us)")),
+                    "duration_time_text": r.get("Duration(us)"),
                     "output_shape": output, "output_dtype": outdtype, "core": core,
                     "task_id": r.get("Task ID", ""),
                     "pipe": {k: number(r[k]) for k in ("aic_mac_ratio", "aic_mte2_ratio",
@@ -66,6 +100,14 @@ def identify(path, steps, threshold=0.03, max_gap_us=5.0, max_shapes=5):
                               and known(shape) and known(dtype))
             if start is None or not known(stream):
                 missing_timing = True
+                if core == "COMMUNICATION" and name.lower().startswith("hcom_"):
+                    # These are aggregate communication spans, not entries in a
+                    # compute stream's launch sequence. Preserve their duration
+                    # and disclose incomplete chronology without suppressing all
+                    # advisory compute-stream fusion candidates.
+                    communication_summaries += 1
+                else:
+                    unlocated_compute = True
             else:
                 streams[(step, stream)].append(item)
     def ratio(rows):
@@ -89,10 +131,11 @@ def identify(path, steps, threshold=0.03, max_gap_us=5.0, max_shapes=5):
                    "evidence": rows[:max_shapes], "status": "NEEDS_SOURCE_AND_FLOPS",
                    "note": "Pipe metrics are hints, not MFU; resolve GEMM semantics and FLOPs, then benchmark."})
     groups = defaultdict(list)
-    # If chronology is incomplete, do not infer adjacency by skipping unknown rows.
-    if not missing_timing:
+    # Unknown compute chronology still prevents an adjacency claim. Aggregate
+    # communication spans do not globally invalidate located compute streams.
+    if not unlocated_compute:
         for key, rows in streams.items():
-            rows.sort(key=lambda r: r["start_us"])
+            rows.sort(key=lambda r: Decimal(r["start_time_text"]))
             chain = []
             def flush():
                 if len(chain) >= 2:
@@ -105,14 +148,17 @@ def identify(path, steps, threshold=0.03, max_gap_us=5.0, max_shapes=5):
                     continue
                 if chain:
                     prev = chain[-1]
-                    gap = row["start_us"] - prev["start_us"] - prev["duration_us"]
+                    # Epoch-scale microsecond floats lose sub-microsecond gaps.
+                    # Use the exported decimals for ordering and adjacency.
+                    gap = (Decimal(row["start_time_text"]) - Decimal(prev["start_time_text"])
+                           - Decimal(prev["duration_time_text"]))
+                    link = compatible_operand(prev, row)
                     # Matching shape is weak evidence only, never a proof of producer/consumer.
-                    if (not 0 <= gap <= max_gap_us or len(chain) >= 8
-                            or not known(prev["output_shape"])
-                            or prev["output_shape"] != row["shape"]
-                            or not known(prev["output_dtype"])
-                            or prev["output_dtype"] != row["dtype"]):
+                    if (not 0 <= gap <= Decimal(str(max_gap_us)) or len(chain) >= 8
+                            or link is None):
                         flush()
+                    else:
+                        row["previous_output_compatibility"] = link
                 chain.append(row)
             flush()
     fusion = []
@@ -130,4 +176,6 @@ def identify(path, steps, threshold=0.03, max_gap_us=5.0, max_shapes=5):
             "matmul_mfu": sorted(mm, key=lambda x: -x["mean_op_ratio"]),
             "vector_fusion": sorted(fusion, key=lambda x: -x["mean_op_ratio"]),
             "fusion_scan_complete": not missing_timing,
+            "located_compute_fusion_scanned": not unlocated_compute,
+            "unlocated_communication_summaries": communication_summaries,
             "note": "Kernel-duration shares are not critical-path wall time. Builtin candidates remain advisory."}

@@ -4,7 +4,7 @@
 
 ## 0. 实机测试目标
 
-第一轮只验证算子优化 P0 链路，不同时修改并行、量化、池化、PD、集群等系统策略。建议每个框架先选择一个已能正常运行的模型、一个有真实源码的热点 Triton 算子，再逐步验证 Ascend C/CANN 原生热点、Vector 融合及 MatMul 优化。先用少量可复现负载打通流程，再扩大范围。
+第一轮只验证算子优化 P0 链路，不同时修改并行、量化、池化、PD、集群等系统策略。选择已能正常运行的模型，按实测热点选一个计算算子或合法融合组，包括复杂 attention/MoE 和 CANN 内置计算核，不要求先做 Triton。先用少量可复现负载打通流程，再扩大范围。
 
 开始前确认：
 - 独占或空闲 NPU、可运行的原模型/权重与数据、已知有效的启动脚本、稳定的 CANN/torch/torch_npu 及实际框架版本。
@@ -12,7 +12,9 @@
 - 在独立测试项目或 worktree 操作，保留原始源码、版本、配置和 checkpoint；不要修改生产服务或覆盖共同输入。
 - 网络、SSH、模型与输出目录实际可访问；日志中不要记录密码、Token 等凭据。
 
-检查环境（在实际训练或推理环境内执行）：
+仅性能且明确无需 checkpoint 的场景，见 [dummy 性能实验](../skills/agentloop-infer-opt/references/dummy-performance.md)。
+
+检查环境（在实际推理环境内执行）：
 
 ```bash
 npu-smi info
@@ -25,15 +27,15 @@ CANNBot 上游入口：[Triton](https://gitcode.com/cann/cannbot/tree/master/plu
 ## 1. 初始化（推荐）
 
 ```bash
-git clone --single-branch -b agentloop-infer-opt-lite https://github.com/lilac-me/ops.git AgentLoop-Infer
+git clone --single-branch -b agentloop-infer-opt-lite https://github.com/lilac-me/Lilac_Ops.git AgentLoop-Infer
 cd AgentLoop-Infer/AgentLoop
 bash scripts/test_init.sh
-bash init.sh project claude /path/to/vllm-ascend
+bash init.sh project codex /path/to/vllm-ascend
 cd /path/to/vllm-ascend
-claude
+codex
 ```
 
-Codex / OpenCode 替换 claude 参数及启动命令。目标目录必须是实际代码仓。CANNBot 双插件先按上游安装并确保在同一 Agent 可见。
+Claude Code / OpenCode 可替换 codex 参数及启动命令。目标目录必须是实际代码仓。外层 Codex 按主 skill 编排；DeepSeek 使用已有 API/Agent CLI，CANNBot 双插件先按上游安装并确保在实际优化模型的执行环境可见。
 
 ## 2. 准备 AISBench（服务压测客户端）
 
@@ -93,6 +95,7 @@ ais_bench --models vllm_api_stream_chat \
 | model | test-model，与服务 served-model-name 一致 |
 | host_ip / host_port | 127.0.0.1 / 8000（远端按实际地址） |
 | batch_size | 客户端最大并发，示例 4 |
+| retry | 核对版本语义；使用 `range(self.retry)` 的版本设 1 表示仅尝试一次，不能设 0 |
 | request_rate | 0 或明确固定的发送速率，以该版本语义为准 |
 | max_out_len | 实际 OSL 目标 |
 | generation_kwargs | 固定采样；性能固定长度场景可设 temperature=0、ignore_eos=True |
@@ -122,7 +125,7 @@ done
 
 在 Agent 中输入：
 
-> 使用 agentloop-infer-opt。服务采用当前项目已验证的 vLLM-Ascend 启动脚本，固定模型、拓扑、图模式、量化和请求集。用 AISBench 流式压测建立无 Profiling 的 TTFT/TPOT/ITL/Throughput 基线；独立采集 Prefill、Decode 的 Level1 + PipeUtilization + record_shapes Profiling，核对实际阶段和 rank。先选择一个真实源码明确的热点 Triton 算子，按实现语言调用 CANNBot，验证真实 shape、精度和性能。Ascend C/CANN 原生热点走 tilelang2ascendc-ops-generator，连续 Vector 先核实真实数据流后再融合，MatMul 以真实形态判断 MFU 或 Latency。优化后在隔离环境集成、重启服务，使用同一套 AISBench 配置回归。保留原始产物；失败回滚，不伪造收益，不改生产服务。
+> 使用 agentloop-infer-opt。服务采用当前项目已验证的 vLLM-Ascend 启动脚本，固定模型、拓扑、图模式、量化和请求集。用 AISBench 流式压测建立无 Profiling 的 TTFT/TPOT/ITL/Throughput 基线；独立采集 Prefill、Decode 的 Level1 + PipeUtilization + record_shapes Profiling，核对实际阶段和 rank。自动从目标阶段选择最有希望的热点或合法融合组，按真实实现语言调用原版 CANNBot，验证真实 shape、精度、完整调用成本与 graph/eager 模式。Ascend C/CANN 原生热点走 tilelang2ascendc-ops-generator，连续 Vector 先核实真实数据流后再融合，MatMul 以真实形态判断 MFU 或 Latency。优化后在隔离环境集成、重启服务，使用同一套 AISBench 配置回归。分阶段保留正收益并推进下一热点，失败回退对应路径。保存原始产物，异常按已有授权恢复，到达约定边界收尾。
 
 采集使用现有 ascend-profiling-collection Skill：从已预热的服务使用实际版本的 profiler 控制，head/middle/tail 只是窗口，不等于实际 Prefill/Decode。建议 decode 采 10–20 个 worker iteration；需验证真实阶段和批次，缺证据标 unknown。检查实际 worker 是否真正开启 Level1、Text、PipeUtilization、record_shapes、with_stack；原生 CLI 并不保证这些参数。正式 AISBench 前后性能压测必须关闭 profiler。
 
@@ -137,7 +140,7 @@ python3 plugins/ops/engine/infer_profile_analyze.py \
   --out ./outputs/infer_run_001
 ```
 
-若已取得实际 worker/scheduler 证据，改为 --phase prefill/decode/mixed 并加 --phase-evidence。输出 profile_contract、candidates、opportunities、operator_routes、requests/task_*。source-map 用实际 kernel→源码映射，不能凭名字猜。读取已核定任务的 request.json/prompt.txt 调用相应插件，或配置实际 Agent CLI 后运行：
+若已取得含真实调度范围的同 rank 索引，使用 `--phase auto --phase-evidence /path/to/index.json`。在对应阶段目录核对 `analysis_manifest.json` 列出的调度步和 `shape_histograms.json` 的实际调用次数。若只分析一个阶段，传入 `--phase prefill`、`decode` 或 `mixed`。输出还包括 profile_contract、candidates、opportunities、operator_routes 和 requests/task_*。source-map 使用核实过的 kernel→源码映射。读取已核定任务的 request.json/prompt.txt 调用相应插件，或配置实际 Agent CLI 后运行：
 
 ```bash
 python3 plugins/ops/engine/dispatch_operator_tasks.py \
@@ -145,7 +148,7 @@ python3 plugins/ops/engine/dispatch_operator_tasks.py \
   --config /path/to/cannbot-cli.json --task task_000
 ```
 
-CLI 成功只是完成调度，必须独立检查真实算子精度与性能。推理自动补丁集成和 AISBench 结果自动解析/回归编排尚未实现；明天以隔离环境手工集成、同 workload AISBench 回归为实际验收路径。不可伪造自动执行。
+CLI 成功只是完成调度，必须独立检查真实算子精度与性能。已有 AISBench 单次结果校验器；推理自动补丁集成和完整回归编排尚未实现，以隔离环境集成、同 workload AISBench 回归为实际验收路径。不可伪造自动执行。
 
 ## 6. AISBench 指标及验收
 
@@ -159,6 +162,17 @@ CLI 成功只是完成调度，必须独立检查真实算子精度与性能。�
 | Input/Output/Total Token Throughput | token/s | 分别报告，不能混为一个口径 |
 | Success/Failed Requests | count | 请求均成功、无新增失败 |
 | Total Input/Generated Tokens | count | 实际工作量可比 |
+
+对 common JSON 和同名 CSV 先执行完整性校验（以下数值仅为固定 8 请求、每请求 2048/512 token 的示例）：
+
+```bash
+python3 plugins/ops/engine/aisbench_result.py \
+  --common-json /path/to/performances/model/workload.json \
+  --requests 8 --input-tokens 16384 --output-tokens 4096 \
+  --out /path/to/validated-result.json
+```
+
+该工具不会自动接受或应用算子补丁。
 
 区分逐请求 OutputTokenThroughput 的平均与整服务 Output Token Throughput；整网对比使用后者。报告三轮的中位数、各轮原值和波动；尾延迟指标以各轮实际 P99 对照，不把跨轮平均伪装成全样本 P99。固定请求集另做精度对照（正常采样语义、必要时 logprob/任务精度）；性能数据不能代替精度结果。
 
@@ -174,23 +188,24 @@ CLI 成功只是完成调度，必须独立检查真实算子精度与性能。�
 | 实际输入/输出 tokens | 待测 | 待测 | - |
 | 精度对照 | 待测 | 待测 | - |
 
-同场景吞吐提升 = (optimized / baseline - 1) × 100%；延迟降低 = (1 - optimized / baseline) × 100%。首轮不设不现实的固定收益目标，先保证指标真实、可比和可复现。若 TTFT/TPOT 互有退化，按约定 SLO 判断，不直接采纳。
+同场景吞吐提升 = (optimized / baseline - 1) × 100%；延迟降低 = (1 - optimized / baseline) × 100%。首轮不设不现实的固定收益目标，先保证指标真实、可比和可复现。若 TTFT/TPOT 互有退化，结合目标阶段、实际调度和约定 SLO 判断适用负载；独立成立的阶段正收益继续保留。
 
 ## 7. 已知边界及官方参考
 
-- 当前已提交初始化、服务/采集脚本、热点与路由、双插件 CLI 调度；真实 NPU 联合测试未完成。AISBench 在本版为正式验收工具的使用约定，不新增第三套自动化框架。
+- 现有初始化、服务/采集、阶段热点分析与双插件调度已用于本次 BF16 实机 case；各模型的集成仍需按实际后端适配，不能视为通用一键执行器。AISBench 是整网验收工具，不新增第三套自动化框架。
 - [vLLM-Ascend Using AISBench](https://docs.vllm.ai/projects/ascend/en/latest/developer_guide/evaluation/using_ais_bench.html)
 - [AISBench Service-Oriented Performance Evaluation](https://github.com/AISBench/benchmark/blob/master/docs/source_en/base_tutorials/scenes_intro/performance_benchmark.md)
 - [vLLM-Ascend service profiling guide](https://docs.vllm.ai/projects/ascend/en/main/developer_guide/performance_and_debug/service_profiling_guide.html)
 
 
-## 端到端收益硬门禁
+## 分阶段迭代与收尾
 
-单算子收益不是交付目标；只有同真实 workload 下整网主指标出现超过噪声且达到预设最低门槛的正收益，精度及保护指标同时通过，才计入有效优化。无整网收益、退化或未验证均不得作为优化成功交付。正式验收使用 AISBench。详见 [端到端收益验收](e2e-acceptance.md)。
+按 [主 skill](../skills/agentloop-infer-opt/SKILL.md) 自动识别下一热点，复用 [轻量记录](../skills/agentloop-optimization-principles/references/decision-record.md) 保存进度。关键路径用于排序，不强制先预测整网增益。一个点交给原版 CANNBot 自主迭代，局部筛选后再接回模型。
 
+prefill/decode/mixed 按真实适用范围独立保留，整网组合用同配置 AISBench 实测；统一遵循 [验证与收益记录](e2e-acceptance.md)。旧证据仍有效则复用，不因换候选目录重测未变基线。资源故障沿用已有授权恢复，到达约定边界后归档并停止扩展，见 [恢复流程](../skills/agentloop-infer-opt/references/runtime-recovery.md)。
 
-## 单算子事务（当前执行原则）
+### 远端设备队列与资源接续
 
-每轮从当前已保留的服务版本出发，只选一个热点算子或一个不可拆分的融合算子组。CANNBot 自主多轮分析、代码修改、精度与性能测量，按其内层退出条件交付最佳合格实现；不要求每次单算子迭代都重启整网。然后只集成这个算子，在相同 AISBench workload 下进行整网对照。只要主指标真实正收益超过预设噪声门槛、精度及保护指标不劣化，就保留该版本；不强求固定单算子加速比或 MFU。失败或无收益则回滚。下一个算子必须从最新保留版本重新建立 baseline，不能同时混合多算子改动。显式 dispatch 入口每个 analysis run 只允许选择一个 task；重试仅可针对同一个 task。直接通过 Agent 调用插件时也须遵守此原则。当前服务级自动集成、AISBench 自动解析/回归仍未实现，先在隔离环境实测验收。
+使用 CPU 节点运行 CANNBot 时，从该算子项目提交一次小张量真机请求。核对队列请求 ID、实际 worker、设备号、设备计算返回值与退出码。SSH 预检和项目内转发都使用镜像的登录环境，避免设备子进程缺少 HCCL 动态库。历史项目存在同名转发器时，核对运行文件的指纹和它实际消费的队列目录。
 
-调用 CANNBot 前必须按 [优化总原则 Skill](../skills/agentloop-optimization-principles/SKILL.md) 写本轮 optimization-decision.md（[模板](../skills/agentloop-optimization-principles/references/decision-record.md)），核定实际关键路径、收益预告和唯一算子。没有关键路径证据，先做诊断或记录不确定性；不要直接取累计 kernel 耗时最大的算子。
+每轮 AISBench 结束后，将汇总和对应的逐请求数据库备份到独立节点。采集结束后同样保存原始设备轨迹和调度标记，再做逐卡离线索引。资源被平台回收时，读取实际退出原因和新 trial，恢复已冻结的交付及输入，在替换节点重建成对的原版与候选对照。将设备留给单算子期间，以真实请求与执行回执判断它是否在工作。

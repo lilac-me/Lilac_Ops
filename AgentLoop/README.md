@@ -4,24 +4,26 @@
 
 ## 快速开始（推荐）
 
-**优化总原则：** [agentloop-optimization-principles](skills/agentloop-optimization-principles/SKILL.md)。init 自动注册该上层 Skill；主入口自动遵循，用户无需单独调用。先判断实际关键路径与整网收益预告，再选择一个算子交由 CANNBot 自主迭代，按整网实测收益与精度保留或回滚。[决策记录模板](skills/agentloop-optimization-principles/references/decision-record.md)。
+**主流程：** [agentloop-infer-opt](skills/agentloop-infer-opt/SKILL.md)：建立基线 → 按阶段自动找热点/融合 → 调用原版 CANNBot → 验证真实模式并保留分支 → AISBench 整网对照 → 下一点或恢复/收尾。init 同时注册 [优化原则](skills/agentloop-optimization-principles/SKILL.md)，无需新增入口。用一份 [轻量记录](skills/agentloop-optimization-principles/references/decision-record.md) 保存进度。
 
-实机测试步骤及排障：[实机测试教程](docs/real-machine-test.md)。 正式整网性能验收优先采用 AISBench，现有 vLLM benchmark 用于采集与冒烟；自动结果解析与回归编排待实现。
+**Codex + DeepSeek 的分工：** Codex 读取主 skill，负责运行模型、识别热点、准备真实输入、接入候选、整网验证和异常恢复；DeepSeek 通过已有 API/Agent CLI 调用原版 CANNBot skills，自主完成算子实现和原版 verify/benchmark。复杂 attention/MoE 计算核与其他融合机会一起按热点尝试，有收益就按 prefill/decode 分支保留，否则复用原实现。优化模型版本和调用入口沿用用户配置，Codex 不另写一套数值优化流程或干扰内层迭代。
 
-和 CANNBot 一样采用项目级 init + Agent 对话入口。默认 Claude Code，支持 Codex、OpenCode 的项目 Skill 目录。不修改全局配置，不覆盖项目已有同名 Skill，不自动拉取 CANNBot 或安装 NPU 环境。
+实机测试步骤及排障：[实机测试教程](docs/real-machine-test.md)。 正式整网性能验收优先采用 AISBench，现有 vLLM benchmark 用于采集与冒烟；已有单次结果校验器，完整回归编排待实现。
+
+采用项目级 init + Agent 对话入口，支持 Codex、Claude Code 和 OpenCode。以下以 Codex 为例；不修改全局配置，不覆盖项目已有同名 Skill，不自动拉取 CANNBot 或安装 NPU 环境。
 
 ```bash
 # 在已经具备 CANNBot 依赖的模型项目中执行
 cd /path/to/vllm-ascend
-bash /path/to/ops/AgentLoop/init.sh project claude
+bash /path/to/Lilac_Ops/AgentLoop/init.sh project codex
 # 或指定项目目录：
-# bash /path/to/ops/AgentLoop/init.sh project codex /path/to/model
-claude
+# bash /path/to/Lilac_Ops/AgentLoop/init.sh project codex /path/to/model
+codex
 ```
 
 在 Agent 中输入：
 
-> 使用 agentloop-infer-opt，基于当前项目的vLLM-Ascend 服务启动脚本，采集 Level1 Profiling，识别热点，按真实实现语言调用 CANNBot Triton/Ascend C 优化算子，验证精度和性能，并报告整网收益。
+> 使用 agentloop-infer-opt。由 Codex 运行当前 vLLM-Ascend 模型、扫描各阶段热点与融合机会，再让 DeepSeek 通过已有 API/Agent CLI 调用原版 CANNBot skills 优化和验证。复杂 attention/MoE 计算核也纳入尝试；有收益就分别保留 prefill/decode 分支，否则复用原实现。Codex 负责同配置 AISBench 整网对照和异常恢复，按约定探索边界收尾。
 
 Agent 负责按 Skill 编排内部脚本；用户无需手工拼接多个 Python 命令。实际启动参数、真实源码与 NPU 环境不能猜测。双插件仍需在相同 Agent 环境中提前按上游方式安装；init 仅提示项目本地依赖检测结果，不能验证 marketplace/global 安装或 NPU 可用性。现有 Triton 训练链路需要真实 latency Index.md（配置 latency_index）。当前生成/融合的自动集成与推理完整回归编排仍未闭合，不承诺一句话已能全自动完成所有优化。高级 Python 入口保留用于调试。
 
@@ -37,14 +39,15 @@ Agent 负责按 Skill 编排内部脚本；用户无需手工拼接多个 Python
 | --- | --- |
 | vLLM-Ascend 服务启动/停止/健康检查 | 从原 main 迁入 |
 | 在线压测、参数寻优、分段 profiling | 从原 main 迁入，待实机核验 |
-| 单 rank profile 数据门禁、热点与语言路由 | 已提供独立分析入口，未实机验证 |
-| Vector 融合、MatMul MFU/Latency、Triton/Ascend C | 分析与任务描述；已提供显式 CLI 调度入口，待实机验证及自动集成 |
+| phase/rank profile 分析、热点与语言路由 | 已提供独立入口；本次 BF16 case 已执行，仍需按目标后端适配 |
+| Vector 融合、MatMul/GMM、Triton/Ascend C | 原版 CANNBot 调度及候选验证已在本 case 执行；集成依赖具体后端 |
+| Attention 计算（含稀疏/已有融合核） | 与其他计算热点同流程，需补齐真实输入并验证 |
 | 量化（W8A8/W4A8/FP8 等）、精度验收 | 规划 |
-| KVCache/权重/资源池化、Attention/Cache 访存 | 规划 |
+| KVCache/权重/资源池化、Cache 系统管理 | 规划 |
 | PD 分离、跨实例 KV 传输与调度 | 规划 |
 | 并行、通信、图模式、连续批处理与多流 | 规划，已有参数寻优基础 |
 
-CANNBot model-infer-optimize 负责推理领域专项优化；triton-op-generator 与 tilelang2ascendc-ops-generator 负责算子生成/优化。AgentLoop 负责推理实验编排和服务回归。上游当前目录尚未直接核验；不声称已完成该插件执行接入。
+当前算子闭环复用原版 `triton-op-generator` 与 `tilelang2ascendc-ops-generator`，AgentLoop 负责实验编排、阶段接入和服务验证。其他 model-infer 专项能力仍属规划，需在扩展任务时核实实际入口，不嵌套第二套全局优化循环。
 
 ## 入口
 
@@ -66,7 +69,9 @@ python3 plugins/ops/engine/infer_profile_analyze.py \
   --out ./outputs/run_001_rank0
 ```
 
-若已有真实 scheduler/worker 阶段证据，可以增加 --phase prefill/decode/mixed 和 --phase-evidence /path/to/evidence。分析器不自动证明阶段标签。使用 --source-map 传入真实 kernel→源码映射。生成 profile_contract.json、candidates.json、opportunities.json、operator_routes.json 及 requests/，分析入口不自动启动优化插件或替换模型；下方可显式执行已核定的任务。
+已有同一 rank 的调度索引时，使用 `--phase auto --phase-evidence /path/to/index.json`。索引包含 `source_rank`（原始 profiler 目录名）、`ep_rank` 和 `scheduler_ranges`。每条范围用 `enclosing_host_steps` 列出包围它的 ProfilerStep，并在 `scheduler` 中给出实际 rank 和 phase。分析器按能唯一归类的设备步分别生成 prefill、decode、mixed 排名和形状调用次数；`phase_steps.json` 记录每组使用的步。指定单个阶段可只分析该组。其它格式的人工阶段证据仍可随单阶段传入，输出会保留人工标记。使用 `--source-map` 传入真实 kernel→源码映射，再从 `requests/` 执行已核定的任务。
+
+路由中的 `NEEDS_*_REVIEW` 表示 Agent 需要核实源码、reference 或数据流；按证据补齐 source-map 后继续，不自动转为人工审批。确实缺少环境或输入时先处理不依赖该项的候选。
 
 采集默认开启 stack；必须另在实际 vLLM-Ascend worker 中确认 Level1 + PipeUtilization + record_shapes + Text。缺字段则失败，不伪造。单 rank 分析不是整服务关键路径分析。完整服务启动—采集—优化—回归的统一编排仍待建设。
 
@@ -74,10 +79,12 @@ python3 plugins/ops/engine/infer_profile_analyze.py \
 
 [推理系统设计](docs/inference-design.md)；[优化场景与验收](docs/optimization-domains.md)。独立推理分支不保留训练入口、训练配置、训练测试或训练 Agent。仅复用可移植分析与实现语言路由。安装 CANNBot 插件遵循实际上游版本，不使用训练专用 vendor 安装器。
 
-## 本地测试（尚未执行）
+## 本地逻辑测试
 
 ```bash
 python3 -m pytest -q skills/ops-skills/triton/profile-bottleneck-analyzer/tests
+python3 -m unittest discover -s plugins/ops/engine/tests
+python3 -m unittest discover -s skills/inference-model-skills/deployment/vllm-ascend-serving/scripts/tests
 python3 -m unittest discover -s skills/inference-model-skills/performance-optimization/ascend-profiling-collection/scripts/tests
 ```
 
@@ -104,14 +111,9 @@ python3 plugins/ops/engine/dispatch_operator_tasks.py \
   --run /path/to/run --config /path/to/cannbot-cli.json --task task_000
 ```
 
-任务来源：`requests/task_*/request.json`。可重复 --task 逐个串行执行。每次执行生成独立 dispatch_*/command.log、dispatch.json，成功退出仅标记 CLI_COMPLETED_UNVERIFIED；仍需独立校验精度、性能及集成契约。该入口不会应用补丁，不证明实际插件执行正确，也不会自动回归。
+任务来源：`requests/task_*/request.json`。每个 run 只选择一个 `--task`；下一个点使用独立 run，引用当前保留版本的有效基线和分析证据，不必因换目录重跑未改变的实验。每次执行生成独立 dispatch_*/command.log、dispatch.json，成功退出仅标记 CLI_COMPLETED_UNVERIFIED；仍需独立校验精度、性能及集成契约。该入口不会应用补丁，不证明实际插件执行正确，也不会自动回归。
 
 
-## 端到端收益硬门禁
+## 验证、恢复与停止
 
-单算子收益不是交付目标；只有同真实 workload 下整网主指标出现超过噪声且达到预设最低门槛的正收益，精度及保护指标同时通过，才计入有效优化。无整网收益、退化或未验证均不得作为优化成功交付。正式验收使用 AISBench。详见 [端到端收益验收](docs/e2e-acceptance.md)。
-
-
-## 单算子事务（当前执行原则）
-
-每轮从当前已保留的服务版本出发，只选一个热点算子或一个不可拆分的融合算子组。CANNBot 自主多轮分析、代码修改、精度与性能测量，按其内层退出条件交付最佳合格实现；不要求每次单算子迭代都重启整网。然后只集成这个算子，在相同 AISBench workload 下进行整网对照。只要主指标真实正收益超过预设噪声门槛、精度及保护指标不劣化，就保留该版本；不强求固定单算子加速比或 MFU。失败或无收益则回滚。下一个算子必须从最新保留版本重新建立 baseline，不能同时混合多算子改动。显式 dispatch 入口每个 analysis run 只允许选择一个 task；重试仅可针对同一个 task。直接通过 Agent 调用插件时也须遵守此原则。当前服务级自动集成、AISBench 自动解析/回归仍未实现，先在隔离环境实测验收。
+局部、阶段和整网结果分别记录；prefill/decode/mixed 按实际适用条件保留不同实现。整网必须实测，但无需逐次内层迭代重跑，也不以组合持平抹掉局部成果。统一遵循 [验证与收益记录](docs/e2e-acceptance.md)。资源/连接故障在授权内恢复，解析失败优先复用原始证据；到达用户边界后关闭本任务继续执行和资源恢复循环，见 [恢复流程](skills/agentloop-infer-opt/references/runtime-recovery.md)。

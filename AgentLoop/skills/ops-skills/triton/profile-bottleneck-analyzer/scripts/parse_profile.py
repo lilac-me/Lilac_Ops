@@ -23,7 +23,7 @@ import shutil
 import tempfile
 import zipfile
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from opportunities import identify
 
 DEFAULT_CONFIG = {
@@ -63,7 +63,7 @@ def open_profile(source):
     raise ValueError(f"输入既不是目录也不是 zip: {source}")
 
 
-def load_kernel_details(csv_path):
+def load_kernel_details(csv_path, step_ids=None):
     """读 kernel_details，返回 {step: {name: duration_sum}} + 每 step 列 Name/Step Id/Duration。
 
     以 header 名取列；Duration 数字转换失败的行跳过；Step Id 非数字的行（异步/N/A）无法归 step 跳过。
@@ -83,6 +83,8 @@ def load_kernel_details(csv_path):
             except ValueError:
                 continue
             step = str(int(step_f))
+            if step_ids is not None and step not in step_ids:
+                continue
             try:
                 dur = float(str(row.get("Duration(us)", "")).strip())
             except ValueError:
@@ -182,6 +184,7 @@ def main():
     ap.add_argument("-o", "--outdir", required=True)
     ap.add_argument("--config", default=None, help="可选 config.json 覆盖默认阈值/规则")
     ap.add_argument("--max-shapes", type=int, default=None)
+    ap.add_argument("--step-ids", type=int, nargs="+", help="restrict durations, shapes and opportunities to these scheduler-joined steps")
     args = ap.parse_args()
 
     cfg = dict(DEFAULT_CONFIG)
@@ -198,8 +201,22 @@ def main():
         st_path = locate_csv(root, "step_trace_time.csv")
         if not kd_path:
             raise SystemExit("FAIL: profile 内找不到 kernel_details.csv，请检查 profiler 产物。")
-        per_step_op, per_step_total, name_samples = load_kernel_details(kd_path)
-        steady_steps = load_steady_steps(st_path, set(per_step_total.keys()))
+        included = {str(i) for i in args.step_ids} if args.step_ids is not None else None
+        per_step_op, per_step_total, name_samples = load_kernel_details(kd_path, included)
+        if included is None:
+            steady_steps = load_steady_steps(st_path, set(per_step_total.keys()))
+        else:
+            missing = included - per_step_total.keys()
+            if missing:
+                raise ValueError(f"scheduler steps missing from kernel table: {sorted(missing)}")
+            steady_steps = sorted(included, key=int)
+            histograms = {}
+            for name, samples in name_samples.items():
+                counts = Counter((s["shape"], s["dtype"], s["core"]) for s in samples)
+                histograms[name] = [dict(shape=shape, dtype=dtype, core=core, calls=count)
+                                    for (shape, dtype, core), count in counts.most_common()]
+            with open(os.path.join(args.outdir, "shape_histograms.json"), "w") as f:
+                json.dump(histograms, f, ensure_ascii=False, indent=2)
         candidates = build_candidates(per_step_op, per_step_total, steady_steps,
                                       name_samples, cfg)
         threshold = float(cfg["bottleneck_threshold"])

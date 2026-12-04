@@ -791,25 +791,11 @@ def select_devices(
     free: list[int] = npu_info.get("free", [])
     busy: dict[str, list] = npu_info.get("busy", {})
 
-    visible_base = set(npu_info.get("devices", []))
-    if machine_type:
-        device_range = NPU_DEVICE_RANGE_BY_MACHINE_TYPE.get(machine_type.upper())
-        if device_range:
-            max_device = device_range[1]
-            visible = set(range(max_device + 1))
-        else:
-            visible = visible_base
-    else:
-        # Container may expose 2 logical devices per physical NPU.
-        # Extend the visible range to cover the full logical device space.
-        max_physical = max(visible_base) if visible_base else 7
-        visible = set(range(max_physical * 2 + 2))
-        emit_progress(
-            "select-devices",
-            f"no machine_type given — assuming up to {max_physical} physical NPUs "
-            f"with 2 logical devices each "
-            f"(visible range 0–{max(visible)}; detected {sorted(visible_base)})",
-        )
+    # A product name or physical board count cannot establish which logical
+    # devices a container exposes (notably 950PR PCIe vs 950DT and A3 dies).
+    # Use the actual logical-device probe when present, otherwise retain the
+    # observed IDs. Never invent missing devices from a hardware ceiling.
+    visible = set(npu_info.get("vllm_devices", npu_info.get("devices", [])))
 
     if requested_devices is not None:
         requested = parse_device_csv(requested_devices) or []
@@ -817,7 +803,7 @@ def select_devices(
         if missing:
             return None, (
                 f"requested devices {missing} are not valid for {machine_type or 'unknown'}; "
-                f"valid range={sorted(visible)}"
+                f"observed devices={sorted(visible)}"
             )
         conflicts = [d for d in requested if str(d) in busy]
         if conflicts:
