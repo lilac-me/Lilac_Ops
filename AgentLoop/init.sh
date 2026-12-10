@@ -23,6 +23,7 @@ dest="$target/$rel"
 sources=(
   "$ROOT/skills/agentloop-optimization-principles"
   "$ROOT/skills/agentloop-infer-opt"
+  "$ROOT/skills/inference-model-skills/system-optimization/agentloop-infer-system-opt"
   "$ROOT/skills/ops-skills/triton/profile-bottleneck-analyzer"
   "$ROOT/skills/inference-model-skills/deployment/vllm-ascend-serving"
   "$ROOT/skills/inference-model-skills/performance-optimization/vllm-ascend-benchmark"
