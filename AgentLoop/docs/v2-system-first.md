@@ -127,3 +127,29 @@ python3 "$ENGINE" --ledger /path/to/accept-ledger confirm-rollback \
 ```bash
 python3 -m unittest discover -s plugins/ops/engine/tests -p 'test_serial_acceptance.py'
 ```
+
+
+### V2 修复：候选重验证、不可重放回滚、设备槽隔离
+
+**候选在 B0 生成但 B1 已 ACCEPT：** 不要求 DeepSeek 无条件重新开始优化；外层先将候选重新接入到 B1 的隔离环境、完成受影响的 Verify/Benchmark/模式与兼容性验证，然后提交**新的独立验证文件**。如果合入后的候选 Manifest/二进制发生变化，同时传新的 `--candidate`。禁止只修改 `parent_sha256` 就把旧结果冒充为新验证。
+
+```bash
+python3 plugins/ops/engine/serial_acceptance.py \
+  --ledger /path/to/accept-ledger revalidate \
+  --task task_001 \
+  --verification /path/to/task_001_verified_against_B1.json \
+  --candidate /path/to/task_001_rebased_candidate.json
+
+python3 plugins/ops/engine/serial_acceptance.py \
+  --ledger /path/to/accept-ledger begin --task task_001
+```
+
+`--candidate` 可省略（候选产物确实没有改变时）。`revalidate` 仅允许 QUEUED 且没有进行中的验收/回滚；会核对本次合同和**当前 incumbent**、候选 SHA、原版 verifier/benchmark、运行模式与集成精度凭据，旧凭据保留在 history 中。
+
+**回滚防重放：** `begin` 为每次验收生成随机 `acceptance_id`。AISBench report 必须包含此 ID，且必须对应本次部署 Candidate 和当前 Incumbent。拒绝后，`confirm-rollback` 的凭据须同时包含：
+`task`、`acceptance_id`、`rejected_candidate_sha256`、`decision_report_sha256`、`restored_deployment_sha256`、`smoke_correctness_passed: true`。
+旧候选的回滚凭据不能用于另一次验收。外层仍负责真正执行服务恢复，记录恢复证据不能替代设备实测。
+
+**超时设备槽保护：** CANNBot CLI 在独立 process group 中运行。完成、失败或超时后，runner 会清理并检查进程组，必要时先 TERM 后 KILL；如无法确认清理完成，将返回 `UNSAFE_PROCESS_REMAINS` 且 `slot_safe_to_release=false`，batch 停止继续发放资源槽并将等待任务标记 `SKIPPED_RESOURCE_QUARANTINE`。这是单个本地批次内的 fail-closed 保护；如果子进程通过 `setsid` 脱离进程组、运行在另一节点或存在跨进程共享资源池，必须使用 cgroup / 容器 / 集群资源管理器强制回收，不能仅依据本地 PGID 判定全系统资源安全。
+
+这三项均属于状态机/本机调度保护，不意味着已经完成真实 AISBench 自动执行或实际 NPU 资源硬隔离。
