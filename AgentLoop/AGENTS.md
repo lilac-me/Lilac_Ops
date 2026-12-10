@@ -1,10 +1,26 @@
-# AgentLoop Inference Optimization
+# AgentLoop Inference Optimization V2
 
-本分支只处理推理系统，首个后端为 vLLM-Ascend。执行入口是 [agentloop-infer-opt](skills/agentloop-infer-opt/SKILL.md)，共同决策边界见 [优化原则](skills/agentloop-optimization-principles/SKILL.md)。脚本用法查 README，架构文档按需读取，不要求每轮重读全部材料。
+本目录只处理 **vLLM-Ascend 推理整网优化**。唯一入口是 [agentloop-infer-opt](skills/agentloop-infer-opt/SKILL.md)，系统配置探索见 [agentloop-infer-system-opt](skills/inference-model-skills/system-optimization/agentloop-infer-system-opt/SKILL.md)，决策与验收遵循 [优化原则](skills/agentloop-optimization-principles/SKILL.md) 及 [V2 说明](docs/v2-system-first.md)。
 
-- 默认先跑模型，按真实 prefill/decode/mixed 捞 Top 耗时算子和合法融合，一次交给原版 CANNBot 一个点。补齐派发输入就开工，不先做策略报告、全面关键路径分析或收益预测；受阻、验证失败或收益异常时再针对性分析。
-- 数值实现由用户指定的模型调用原版 CANNBot `triton-op-generator` 或 `tilelang2ascendc-ops-generator`；复用原会话，不另造优化 skill，不干扰内层迭代。候选必须经该插件原版 verify skills 与配套 benchmark；精度全过再测性能，禁止修改标准、reference、用例或计时流程来制造通过/加速。
-- 先验证精度和真实执行模式，再按 phase/shape/mode 保留正收益分支，其余回退。局部、阶段与整网分别记账；用同配置 AISBench 实测组合，不能拿局部收益冒充整网收益。详见 [验证与收益记录](docs/e2e-acceptance.md)。
-- 资源/连接/解析异常按 [恢复流程](skills/agentloop-infer-opt/references/runtime-recovery.md) 在已有授权内处理；不干扰其他任务。达到用户探索边界后归档并停止本任务的扩展与恢复循环。
+## V2 执行顺序
 
-P0 聚焦算子闭环，其他系统领域保留规划，不调用训练 Step/Loss 或训练补丁流程。现有 `dispatch_operator_tasks.py` 每次显式派发一个任务，CLI 完成不等于验收；自动集成与通用服务回归仍由 Agent 按实际后端执行，只接入授权的隔离环境。
+1. **确定配置并建基线**：固定模型/精度、真实负载、8 卡资源与拓扑、SLO；无 profiler 的 AISBench 基线。8 卡是本次实验约束，不是默认值。
+2. **先系统后算子**：先在 8 卡约束内探索 TP/EP/DP/PP；用真实服务验证可行性、资源和端到端表现；再检查 Graph Capture/Replay、eager 回退、多流空泡与 HCCL Overlap。必要时调用**实际安装并核实版本**的 CANNBot `model-infer-parallel-analysis/impl`、`model-infer-graph-mode`、`model-infer-multi-stream` 和 `model-infer-perf-breakdown` 原子能力。不能嵌套第二个全局 SOTA workflow，也不能把尚未安装/验证的上游能力称为已执行。
+3. **冻结真实执行形态**：选定当前系统配置后收集 prefill/decode/mixed 的调度证据、各 rank/shape/dtype/layout/调用次数和 source-map；按真实证据挑选**首批 3 个**相互独立且输入/reference 齐全的热点。缺证据则只选已可执行者，不凑数。
+4. **多 DeepSeek/CANNBot Worker 并行探索**：每个 Worker 一个候选、独立目录/会话，原版 `triton-op-generator` 或 `tilelang2ascendc-ops-generator`；原版 Verify 全量精度通过后才能 Benchmark。启动 Worker 不等于取得精度/性能收益。GPU/NPU 资源槽须由实际 wrapper/调度器强制隔离；没有硬隔离就串行测量，避免压测互扰。
+5. **独立验证，串行整网验收**：所有候选先独立验证。`serial_acceptance.py` 只管理状态/凭据；唯一整网 Writer 逐个接入当前 incumbent 并用同配置 AISBench 对照：精度、主指标和保护指标全过且收益超过实测波动才 ACCEPT；否则恢复 incumbent，局部有效者另存，不进入默认组合。失败回滚确认后才开始下一个候选。接受后其他候选需基于最新版本检查兼容性/重新验证；不要求无条件重新生成。
+6. **更新热点与收尾**：记录原版/候选证据、逐次增量与最终相对初始基线的实测收益；达到用户边界后归档、清理当前实验，不无限扩展。
+
+## 当前代码边界
+
+- `dispatch_operator_batch.py` 已支持已审核任务的有限并发**CLI 派发**，但不会自行申请/隔离 NPU、安装 CANNBot、验证精度或应用补丁。
+- `serial_acceptance.py` 已支持单 Writer 状态、增量 ACCEPT、回滚凭据和 Parent/Contract 校验，但不会自动接入模型、启动 AISBench 或实际执行回滚。
+- CANNBot 系统优化原子能力当前是调用规范，不是已复制进仓库的可运行实现。缺少上游 Skill/输入时必须报告。
+- 单任务 `dispatch_operator_tasks.py` 保留兼容入口；**不得把其单任务限制误读为 V2 全局只能优化一个算子**。
+- 数值/性能标准、reference、工作量、shape 或计时方式不得为追求通过/提速而修改；训练 Step/Loss 流程不适用。
+
+## 安装与验证
+
+同一目标工程需要分别初始化原版 CANNBot 的 **Triton** 与 **Ascend C** 两个插件，之后执行 **AgentLoop 自身的第三次 init**。不要把这三步混为一谈。最新路径、参数和插件支持方式以实际 checkout 的 `bash init.sh --help` 为准，完整示例见 [V2 安装与实机说明](docs/v2-system-first.md)。
+
+启动前检查 `README.md` 和主 Skill。配置/网络/资源不足时记录阻断原因，不凭猜测修改启动参数或凭据。已固定的源码提交与新的分支 HEAD 需要分别记录，避免把不同 SHA 的结果混成同一批实验。
