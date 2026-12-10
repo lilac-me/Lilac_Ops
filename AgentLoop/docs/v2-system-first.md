@@ -19,15 +19,53 @@
 6. 完成者仍是 `CLI_COMPLETED_UNVERIFIED`，由 Agent 验证产物、数值、真实调用路径和局部性能。隔离集成后用同配置 AISBench 测阶段与整网；按有效 phase/shape/mode 保留。
 7. 并行策略或 graph 形态变更后，旧算子加速不能自动沿用。更新 Profiling/contract 才进入下一轮。
 
-## 初始化
+## 初始化：CANNBot 两次 init.sh + AgentLoop 一次 init.sh
+
+下方是 **Codex 项目级安装**。上游 CANNBot 的插件目录可能随版本迁移（尤其 Ascend C），因此首先锁定实际 checkout 版本、定位插件目录，核对各插件 `bash init.sh --help`，**不可猜测旧目录**。两次 CANNBot 初始化均安装到同一个目标 vLLM-Ascend 项目；AgentLoop init 只注册自身 Skill，不能替代前两次。安装器可能修改目标项目的 `AGENTS.md` 等指引文件，安装前备份并检查 diff，防止覆盖 V2 约束。
 
 ```bash
-git clone --single-branch -b agentloop-infer-opt-v2 https://github.com/lilac-me/Lilac_Ops.git
-cd Lilac_Ops/AgentLoop
-bash init.sh project codex /path/to/vllm-ascend
-cd /path/to/vllm-ascend
-codex
+# 0) 已有真实推理工程，替换为其绝对路径
+export MODEL_ROOT=/absolute/path/to/vllm-ascend
+test -d "$MODEL_ROOT" || exit 1
+
+# 1) 拉取 CANNBot 官方仓，按实际版本定位两个插件
+git clone --recurse-submodules https://gitcode.com/cann/cannbot.git
+git clone https://gitcode.com/cann/cannbot-skills.git
+export CANNBOT_ROOT="$(cd cannbot && pwd -P)"
+export CANNBOT_SKILLS_ROOT="$(cd cannbot-skills && pwd -P)"
+git -C "$CANNBOT_ROOT" rev-parse HEAD
+git -C "$CANNBOT_SKILLS_ROOT" rev-parse HEAD
+
+# 2) 找到实际安装器：不要默认为历史路径长期有效
+find "$CANNBOT_ROOT" "$CANNBOT_SKILLS_ROOT" \
+  -path '*/triton-op-generator/init.sh' -o \
+  -path '*/tilelang2ascendc-ops-generator/init.sh'
+
+# 将发现的实际目录填入（以当前 checkout 为准）
+export TRITON_PLUGIN_DIR=/absolute/path/to/triton-op-generator
+export ASCENDC_PLUGIN_DIR=/absolute/path/to/tilelang2ascendc-ops-generator
+test -f "$TRITON_PLUGIN_DIR/init.sh" && test -f "$ASCENDC_PLUGIN_DIR/init.sh" || exit 1
+
+# 第一次：CANNBot Triton 插件（核对支持 codex 和目标目录语法）
+(cd "$TRITON_PLUGIN_DIR" && bash init.sh --help)
+(cd "$TRITON_PLUGIN_DIR" && bash init.sh project codex "$MODEL_ROOT")
+
+# 第二次：CANNBot Ascend C 插件（核对当前 checkout 支持 codex）
+(cd "$ASCENDC_PLUGIN_DIR" && bash init.sh --help)
+(cd "$ASCENDC_PLUGIN_DIR" && bash init.sh project codex "$MODEL_ROOT")
+
+# 3) AgentLoop 自身 init：第三次，不代替上述两次
+git clone --single-branch -b agentloop-infer-opt-v2 https://github.com/lilac-me/Lilac_Ops.git AgentLoop-V2
+export AGENTLOOP_ROOT="$(cd AgentLoop-V2/AgentLoop && pwd -P)"
+bash "$AGENTLOOP_ROOT/init.sh" project codex "$MODEL_ROOT"
+
+# 4) 检查注册结果及工作区变更
+ls -l "$MODEL_ROOT/.agents/skills/" 
+git -C "$MODEL_ROOT" status --short
+cd "$MODEL_ROOT" && codex
 ```
+
+**注意：** 某些已发布的 Ascend C 快速入门只列出 Claude/OpenCode/Trae/Cursor 等工具，较新版本有插件迁移。若当前 `init.sh --help` 未列出 `codex`，不要强行执行上面的第二次 Codex 安装；按该版本明确支持的安装方式处理，并确认 DeepSeek/Agent CLI 实际能发现插件。Triton 安装器可能拉取知识库或依赖，断网时也不能假设安装成功。需要记录安装结果与插件版本。
 
 提示词：使用 agentloop-infer-opt（V2）。先按 agentloop-infer-system-opt 基于当前真实负载收敛 TP/EP/DP、Graph 与 Multi-Stream，冻结目标配置后采集真实 Prefill/Decode Shape 并建立 Top-K 任务池；使用多个独立 DeepSeek/CANNBot Worker 在隔离环境探索，原版 verify 与 benchmark 全过才由 Codex 逐点集成，以 AISBench 验证 TTFT/TPOT/吞吐与精度；最终保留可复现的整网组合。
 
