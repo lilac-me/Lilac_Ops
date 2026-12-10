@@ -123,6 +123,8 @@ def transition(directory, action, **kwargs):
                         "no active candidate")
                 task = state["active"]
                 item = next(x for x in state["queue"] if x["task"] == task)
+                check_evidence(item["candidate"])
+                check_evidence(item["verification"])
                 report_ref = immutable(kwargs["report"])
                 report = check_evidence(report_ref)
                 require(report.get("contract_sha256") == state["contract"]["sha256"],
