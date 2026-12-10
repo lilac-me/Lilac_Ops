@@ -11,6 +11,8 @@ import concurrent.futures
 import json
 from pathlib import Path
 import re
+import threading
+import queue
 from dispatch_operator_tasks import dispatch, read
 
 TASK_RE = re.compile(r"task_[0-9]+\Z")
@@ -25,21 +27,45 @@ def run_batch(run, config, tasks, max_workers, slots):
         raise ValueError("invalid resource slot")
     # A queue of exclusive slots. No other run can share a slot unless the
     # deployment wrapper/resource manager enforces cross-run exclusivity.
-    import queue
     available = queue.Queue()
+    quarantine = threading.Event()
     for slot in slots[:max_workers]:
         available.put(slot)
 
     def execute(task):
-        slot = available.get()
+        # Never hang on queue.get when all slots have been quarantined.
+        slot = None
+        while slot is None:
+            if quarantine.is_set():
+                return {"task": task, "status": "SKIPPED_RESOURCE_QUARANTINE",
+                        "acceptance": "NOT_VERIFIED"}
+            try:
+                slot = available.get(timeout=0.1)
+            except queue.Empty:
+                continue
+        if quarantine.is_set():
+            available.put(slot)
+            return {"task": task, "status": "SKIPPED_RESOURCE_QUARANTINE",
+                    "acceptance": "NOT_VERIFIED"}
+        safe = False
         try:
             result, attempt = dispatch(
                 run, task, config, "requests", selection_scope="task",
                 extra_env={"AGENTLOOP_RESOURCE_SLOT": slot})
+            safe = result.get("slot_safe_to_release") is True
             return {"task": task, "slot": slot, "result": result,
                     "manifest": str(attempt / "dispatch.json")}
+        except BaseException:
+            # If dispatch itself crashes, descendant liveness is unknown:
+            # fail closed and stop allocating any further slots.
+            quarantine.set()
+            raise
         finally:
-            available.put(slot)
+            if safe:
+                available.put(slot)
+            else:
+                quarantine.set()
+                # Leave the slot unavailable and stop launching queued jobs.
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
         futures = {pool.submit(execute, task): task for task in tasks}
