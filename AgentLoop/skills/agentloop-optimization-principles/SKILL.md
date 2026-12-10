@@ -15,6 +15,7 @@ description: Shared decision rules for this AgentLoop inference branch. Use with
 - **区分计算与通信。** MoE dispatch/combine 等通算融合核不能仅凭名字或 AIV 类型当成纯计算；跨卡传输/同步主体不直接派给这两套计算 skills。可独立替换的重排、聚合等本地计算仍可入选，但须保留通信依赖，不能把等待时间算作可优化计算。
 - **复用原版实现技能。** Triton → `triton-op-generator`；AscendC/CANN 原生 → `tilelang2ascendc-ops-generator`。Agent 核实真实 dispatch 和参考链，不能仅凭 kernel 名或 Core 类型判断语言。内建源码不可见时提供原调用与等价 reference，不冒称修改内建源码。外层选择、调度和验证；优化模型在原 skill 内自主多轮实现，不另造数值优化 skill，不逐轮干预。
 - **验收走原版 verify skills。** Triton 使用 `triton-op-verifier`，AscendC 按实际安装插件的原生验证链执行。先精度全过，再用配套性能工具实测，保留命令、版本、原始结果和产物散列。禁止修改验证器、放宽标准、篡改 reference、删除失败用例或利用测试/计时特判制造通过与加速；自写补测只能补充，不能替代。详见 [验收规则](../../docs/e2e-acceptance.md#原版-verify-skills-是必经步骤)。
+- **增量整网验收单 Writer。** 多 Worker 可独立 Verify/Benchmark，统一集成时每次只接入一个候选，相对当前已接受的整网 incumbent 对照 AISBench，精度/SLO/实际工作量全通过且收益超过波动才 ACCEPT，否则恢复 incumbent；局部正收益另存，不冒充整网收益。拒绝后需要实际 rollback 证据，配置/Shape/代码变更必须重新验证。
 - **收益分层，分支保留。** 单算子/形状、阶段和整网分别记录。经过精度与实际模式验证的局部收益是有效候选；阶段收益保留到对应分支。prefill、decode、mixed 可以使用不同实现。整网对照必须做，但组合持平不能抹掉局部成果；局部收益也不能冒充整网突破。数值错误撤回受影响实现。
 - **证据够用就推进。** 用真实原实现完整成本作性能基线，冻结实际测试产物；正式对照固定环境/工作量并关闭 profiler。可复现且超过实测波动才宣称收益，不设通用百分比或加速倍数门槛。保护指标由目标负载和已有用户约束决定。先做廉价筛选，再对值得接入的候选做服务验证；只在变化或疑点影响结论时扩大检查，复用仍有效的基线、trace 和结果。
 - **持续恢复，有界结束。** 故障先在授权范围内修复并续接；环境改变重新做可比对照。负结果计入探索，重复调参不算新点。到达约定边界后归档并停止本任务的继续执行/恢复进程，不自动追加候选或申请资源。
