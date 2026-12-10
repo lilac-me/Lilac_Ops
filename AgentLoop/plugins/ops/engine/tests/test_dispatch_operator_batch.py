@@ -25,6 +25,22 @@ class BatchDispatchTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             batch.run_batch("/tmp/unused", {}, ["task_001", "task_002"], 2, ["a"])
 
+    def test_quarantines_slot_after_uncertain_cleanup(self):
+        with TemporaryDirectory() as directory:
+            calls = []
+
+            def stub(run, task, config, task_root, selection_scope, extra_env):
+                calls.append(task)
+                return {"status": "UNSAFE_PROCESS_REMAINS",
+                        "slot_safe_to_release": False,
+                        "acceptance": "NOT_VERIFIED"}, Path(directory) / task
+
+            with patch.object(batch, "dispatch", side_effect=stub):
+                result = batch.run_batch(directory, {}, ["task_000", "task_001"],
+                                         1, ["npu0"])
+            self.assertEqual(calls, ["task_000"])
+            self.assertEqual(result[1]["status"], "SKIPPED_RESOURCE_QUARANTINE")
+
     def test_parallel_results_are_unverified_and_ordered(self):
         with TemporaryDirectory() as directory:
             seen = []
@@ -32,7 +48,7 @@ class BatchDispatchTests(unittest.TestCase):
             def stub(run, task, config, task_root, selection_scope, extra_env):
                 self.assertEqual(selection_scope, "task")
                 seen.append((task, extra_env["AGENTLOOP_RESOURCE_SLOT"]))
-                return {"status": "CLI_COMPLETED_UNVERIFIED", "acceptance": "NOT_VERIFIED"}, Path(directory) / task
+                return {"status": "CLI_COMPLETED_UNVERIFIED", "acceptance": "NOT_VERIFIED", "slot_safe_to_release": True}, Path(directory) / task
 
             with patch.object(batch, "dispatch", side_effect=stub):
                 tasks = ["task_000", "task_001", "task_002"]
