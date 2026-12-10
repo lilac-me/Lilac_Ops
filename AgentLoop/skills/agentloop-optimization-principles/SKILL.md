@@ -3,11 +3,13 @@ name: agentloop-optimization-principles
 description: Shared decision rules for this AgentLoop inference branch. Use with agentloop-infer-opt to select bounded experiments, retain phase-specific improvements, measure whole-model gains, and resume or close work without repeating failed attempts.
 ---
 
-# 推理优化原则
+# 推理优化原则（V2）
 
 流程入口是 [agentloop-infer-opt](../agentloop-infer-opt/SKILL.md)。本文件只规定决策边界，不另起优化循环。
 
 - **范围服从用户。** 模型、精度、优化模型、目标阶段和停止边界沿用已有授权；当前分支做推理算子闭环。BF16、卡数、候选数或某个模型的特殊形状不是所有实验的默认值。
+- **系统决定形态，算子优化随后。** 优先在已知真实工作负载下收敛可行 TP/EP/DP 与 Graph/多流配置，再采集目标 prefill/decode/mixed Shape 做算子优化。固定或已证明合理的配置可以复用，不能强制全量搜索。系统配置改变时必须重新确认算子适用条件与性能证据。
+- **多 Worker 探索，单一 owner 集成。** 按真实热点选择独立 Top-K 算子任务，允许多个 DeepSeek/CANNBot Worker 在隔离目录并行优化；每个 worker 对一个点自主多轮迭代。NPU/Benchmark 必须真正资源隔离或串行，不能用并发噪声宣称加速。候选仍需原版 verify 与 benchmark；只有外层 Agent 能受控集成、整网验收和回滚。局部加速不能相加。
 - **扫热点，尝试，有收益就用。** 运行模型 → 扫阶段热点 → 将复杂 attention/MoE 计算核与其他融合机会一起选点 → 原版 CANNBot 尝试 → 精度通过且有收益就按分支保留，否则复用该分支原实现（CANN 算子走原 CANN 调用）→ 下一个。输入和 reference 齐备就开始，不预判 CANNBot 能否优化，不把策略报告、全面关键路径证明或收益预测设为前置步骤。执行受阻、验证失败或收益异常时再补分析。累计 kernel 时间只用于捞热点，不冒充整网占比。
 - **复杂内置计算核仍是候选。** MoE 与 attention 都纳入热点扫描；复杂、CANN 内置、已有融合或源码不可见，都不能单独作为排除计算算子的理由。缺输入/metadata/语义约定先最小补采；受阻时留在队列并记录具体缺项、补齐动作与恢复条件，不能反复用“复杂/缺约定”代替尝试。原任务对无关算子的限制不自动变成下一轮禁区；到探索边界仍未补齐则如实归档为未尝试。
 - **区分计算与通信。** MoE dispatch/combine 等通算融合核不能仅凭名字或 AIV 类型当成纯计算；跨卡传输/同步主体不直接派给这两套计算 skills。可独立替换的重排、聚合等本地计算仍可入选，但须保留通信依赖，不能把等待时间算作可优化计算。
