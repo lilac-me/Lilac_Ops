@@ -22,7 +22,7 @@ def read(path):
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
-def dispatch(run, task_name, config, task_root):
+def dispatch(run, task_name, config, task_root, selection_scope="run", extra_env=None):
     if not re.fullmatch(r"task_[0-9]+", task_name):
         raise ValueError("select an explicit reviewed task_NNN")
     run = Path(run).resolve(strict=True)
@@ -53,7 +53,10 @@ def dispatch(run, task_name, config, task_root):
         raise ValueError("timeout_seconds must be positive integer")
     # Freeze the chosen optimization unit for this analysis run. Exclusive create
     # also rejects concurrent attempts to select different candidates.
-    selection = run / "selected_operator.json"
+    if selection_scope not in ("run", "task"):
+        raise ValueError("selection_scope must be run or task")
+    selection = run / ("selected_operator.json" if selection_scope == "run"
+                       else f"selected_operator_{task_name}.json")
     record = {"task": task_name, "plugin": plugin, "name": route.get("name")}
     try:
         with selection.open("x", encoding="utf-8") as stream:
@@ -74,6 +77,8 @@ def dispatch(run, task_name, config, task_root):
     env = dict(os.environ, AGENTLOOP_CANNBOT_PLUGIN=plugin,
                AGENTLOOP_OPERATOR_REQUEST=str(request_path),
                AGENTLOOP_OPERATOR_OUTPUT_DIR=str(task))
+    if extra_env:
+        env.update(extra_env)
     result = {"plugin": plugin, "action": route["action"], "request": str(request_path),
               "status": "CLI_FAILED", "acceptance": "NOT_VERIFIED"}
     start = time.monotonic()
