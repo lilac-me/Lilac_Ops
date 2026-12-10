@@ -5,6 +5,7 @@ This is execution orchestration only. CLI exit zero is not precision/performance
 acceptance, and the runner never applies patches to the model.
 """
 import argparse
+import errno
 import json
 import os
 from pathlib import Path
@@ -82,6 +83,8 @@ def dispatch(run, task_name, config, task_root, selection_scope="run", extra_env
     result = {"plugin": plugin, "action": route["action"], "request": str(request_path),
               "status": "CLI_FAILED", "acceptance": "NOT_VERIFIED"}
     start = time.monotonic()
+    result["slot_safe_to_release"] = True
+    proc = None
     try:
         with (attempt / "command.log").open("w", encoding="utf-8") as log:
             proc = subprocess.Popen(command, cwd=task, env=env, stdout=log,
@@ -91,23 +94,79 @@ def dispatch(run, task_name, config, task_root, selection_scope="run", extra_env
                 result["exit_code"] = code
                 if code == 0:
                     result["status"] = "CLI_COMPLETED_UNVERIFIED"
-            except BaseException:
-                try:
-                    os.killpg(proc.pid, signal.SIGTERM)
-                    proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                    proc.wait()
-                except ProcessLookupError:
-                    pass
-                raise
+            except subprocess.TimeoutExpired:
+                result["status"] = "CLI_TIMEOUT"
+                result["error"] = f"Agent CLI exceeded {timeout}s"
+            finally:
+                # IMPORTANT: leader exit != descendant exit. The device slot
+                # cannot be reused merely because proc.wait() returned.
+                clean = cleanup_group(proc)
+                result["slot_safe_to_release"] = clean
+                if not clean:
+                    result["status"] = "UNSAFE_PROCESS_REMAINS"
+                    result["acceptance"] = "NOT_VERIFIED"
+                    result["error"] = "process group survived cleanup; quarantine NPU slot"
     except Exception as exc:
+        result["status"] = "CLI_FAILED" if proc is None or result["slot_safe_to_release"] else "UNSAFE_PROCESS_REMAINS"
         result["error"] = str(exc)
+        if proc is not None and proc.poll() is None:
+            result["slot_safe_to_release"] = cleanup_group(proc)
+            if not result["slot_safe_to_release"]:
+                result["status"] = "UNSAFE_PROCESS_REMAINS"
     finally:
         result["elapsed_seconds"] = round(time.monotonic() - start, 3)
         (attempt / "dispatch.json").write_text(
             json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return result, attempt
+
+
+
+def group_alive(pgid):
+    try:
+        os.killpg(pgid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def cleanup_group(proc, grace_seconds=5.0):
+    """Reap the leader AND verify its process group is gone before slot reuse.
+
+    Descendants that call setsid()/escape the group require external cgroup/job
+    isolation. If still alive after SIGKILL, caller MUST quarantine the slot.
+    """
+    pgid = proc.pid   # Popen(start_new_session=True) makes pid == pgid
+    if group_alive(pgid):
+        try:
+            os.killpg(pgid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    deadline = time.monotonic() + grace_seconds
+    while group_alive(pgid) and time.monotonic() < deadline:
+        try:
+            proc.wait(timeout=0.05)
+        except subprocess.TimeoutExpired:
+            pass
+        time.sleep(0.05)
+    if group_alive(pgid):
+        try:
+            os.killpg(pgid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    deadline = time.monotonic() + grace_seconds
+    while group_alive(pgid) and time.monotonic() < deadline:
+        try:
+            proc.wait(timeout=0.05)
+        except subprocess.TimeoutExpired:
+            pass
+        time.sleep(0.05)
+    try:
+        proc.wait(timeout=0.2)
+    except subprocess.TimeoutExpired:
+        pass
+    return not group_alive(pgid)
 
 
 def main(task_root):
