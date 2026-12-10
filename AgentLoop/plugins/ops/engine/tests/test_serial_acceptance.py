@@ -42,7 +42,7 @@ class SerialAcceptanceTests(unittest.TestCase):
     def report(self, gains, guards=None):
         current = json.loads((self.ledger / "acceptance_state.json").read_text())
         active = next(x for x in current["queue"] if x["task"] == current["active"])
-        return write(self.root / "report.json", {
+        return write(self.root / (current["active"] + "_report.json"), {
             "contract_sha256": sha(self.contract),
             "acceptance_id": active["acceptance_id"],
             "baseline_sha256": current["incumbent"]["sha256"],
