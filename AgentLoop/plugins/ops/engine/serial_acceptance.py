@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 from statistics import median
 import tempfile
+import uuid
 
 def sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
@@ -104,6 +105,23 @@ def transition(directory, action, **kwargs):
                         "candidate same as incumbent")
                 state["queue"].append({"task": task, "candidate": candidate,
                                        "verification": verification, "status": "QUEUED"})
+            elif action == "revalidate":
+                require(state["active"] is None and state["rollback_required"] is None,
+                        "cannot revalidate while integration or rollback is pending")
+                task = kwargs["task"]
+                rows = [x for x in state["queue"] if x["task"] == task and x["status"] == "QUEUED"]
+                require(len(rows) == 1, "only queued candidates can be revalidated")
+                item = rows[0]
+                candidate = immutable(kwargs["candidate"]) if kwargs.get("candidate") else item["candidate"]
+                verification = immutable(kwargs["verification"])
+                check_evidence(candidate)
+                verify_candidate(check_evidence(verification), candidate["sha256"],
+                                 state["contract"]["sha256"], state["incumbent"]["sha256"])
+                require(candidate["sha256"] != state["incumbent"]["sha256"], "candidate equals incumbent")
+                item.setdefault("previous_validations", []).append(item["verification"])
+                item["candidate"] = candidate
+                item["verification"] = verification
+                item["validated_parent_sha256"] = state["incumbent"]["sha256"]
             elif action == "begin":
                 require(state["active"] is None and state["rollback_required"] is None,
                         "finish or confirm rollback before next candidate")
@@ -117,6 +135,7 @@ def transition(directory, action, **kwargs):
                 check_evidence(item["candidate"])
                 item["status"] = "ACTIVE"
                 state["active"] = task
+                item["acceptance_id"] = uuid.uuid4().hex
                 # External orchestrator alone applies the candidate to isolated service.
             elif action == "decide":
                 require(state["active"] is not None and state["rollback_required"] is None,
@@ -127,6 +146,8 @@ def transition(directory, action, **kwargs):
                 check_evidence(item["verification"])
                 report_ref = immutable(kwargs["report"])
                 report = check_evidence(report_ref)
+                require(report.get("acceptance_id") == item["acceptance_id"],
+                        "report must bind current acceptance attempt")
                 require(report.get("contract_sha256") == state["contract"]["sha256"],
                         "report contract mismatch")
                 require(report.get("baseline_sha256") == state["incumbent"]["sha256"] and
@@ -142,7 +163,8 @@ def transition(directory, action, **kwargs):
                 decision = ("ACCEPT" if accepted else
                             "RETAIN_LOCAL_ROLLBACK" if report.get("local_gain_verified") is True and
                             report["whole_model_correctness_passed"] else "ROLLBACK")
-                entry = {"task": task, "decision": decision, "incremental_gain": gain,
+                entry = {"task": task, "acceptance_id": item["acceptance_id"],
+                         "decision": decision, "incremental_gain": gain,
                          "baseline_noise": noise, "report": report_ref,
                          "parent": state["incumbent"]["sha256"],
                          "candidate": item["candidate"]["sha256"]}
@@ -152,15 +174,22 @@ def transition(directory, action, **kwargs):
                 if accepted:
                     state["incumbent"] = item["candidate"]
                 else:
-                    state["rollback_required"] = {"task": task,
-                                                  "expected_sha256": state["incumbent"]["sha256"]}
+                    state["rollback_required"] = {
+                        "task": task, "acceptance_id": item["acceptance_id"],
+                        "rejected_candidate_sha256": item["candidate"]["sha256"],
+                        "decision_report_sha256": report_ref["sha256"],
+                        "expected_sha256": state["incumbent"]["sha256"]}
             elif action == "confirm-rollback":
                 pending = state["rollback_required"]
                 require(pending is not None and state["active"] is None,
                         "no rollback pending")
                 receipt = immutable(kwargs["receipt"])
                 data = check_evidence(receipt)
-                require(data.get("restored_deployment_sha256") == pending["expected_sha256"] and
+                require(data.get("task") == pending["task"] and
+                        data.get("acceptance_id") == pending["acceptance_id"] and
+                        data.get("rejected_candidate_sha256") == pending["rejected_candidate_sha256"] and
+                        data.get("decision_report_sha256") == pending["decision_report_sha256"] and
+                        data.get("restored_deployment_sha256") == pending["expected_sha256"] and
                         data.get("smoke_correctness_passed") is True,
                         "rollback restoration not confirmed")
                 state["history"][-1]["rollback_receipt"] = receipt
@@ -180,6 +209,10 @@ def main():
     e = sub.add_parser("enqueue")
     for flag in ("task", "candidate", "verification"):
         e.add_argument("--" + flag, required=True)
+    rv = sub.add_parser("revalidate")
+    rv.add_argument("--task", required=True)
+    rv.add_argument("--verification", required=True)
+    rv.add_argument("--candidate", help="optional rebuilt candidate manifest after rebasing")
     b = sub.add_parser("begin")
     b.add_argument("--task", required=True)
     d = sub.add_parser("decide")
