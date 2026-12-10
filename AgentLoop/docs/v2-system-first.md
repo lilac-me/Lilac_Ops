@@ -51,3 +51,41 @@ python3 plugins/ops/engine/dispatch_operator_batch.py \
 ## CANNBot 系统原子能力：先核版本再接入
 
 首批尝试 `model-infer-perf-breakdown`、`model-infer-parallel-analysis`（必要时 impl）、`model-infer-graph-mode`、`model-infer-multi-stream`。项目**没有 vendoring** 这些上游源码，也没有猜测 CLI。请在实际 CANNBot 安装目录核对 `SKILL.md` 和脚本契约后由外层 Agent 调用。版本不符时输出缺项，保持现有模型原路径；绝不以“调用成功”冒充优化完成。
+
+
+## 串行整网验收（V2 增量 Accept / Rollback）
+
+优化阶段可以多 DeepSeek 并行产生候选；**集成与 AISBench 验收必须单 Writer 串行执行**。外层 Agent 负责在隔离服务中实际接入候选、运行原版 Verify/Benchmark、运行 AISBench、确认服务版本与回滚；账本工具只负责校验凭据、决策和原子状态持久化，不自动打补丁、重启或宣称验证通过。
+
+`serial_acceptance.py` 状态机：`QUEUED → ACTIVE → ACCEPT / RETAIN_LOCAL_ROLLBACK / ROLLBACK`。后两者强制进入 `rollback_required`，并在收到实际恢复版本与 smoke 精度确认后，才允许开始下一候选。若局部优化正收益但整网没有确认收益，保留候选产物供后续复用，**不**将它加入当前整网基线。只有整网收益超过实测波动、精度通过及 SLO/请求数/token 工作量等保护指标全通过，才能 ACCEPT。接受之后下一候选必须以更新后的 incumbent 为父版本重新验证，否则会被拒绝，避免 stale baseline。
+
+示例（必须由外部 Agent 准备**真实**且不可变的文件）：
+
+```bash
+cd AgentLoop
+ENGINE=plugins/ops/engine/serial_acceptance.py
+python3 "$ENGINE" --ledger /path/to/accept-ledger init \
+  --contract /path/to/frozen-workload.json --baseline /path/to/baseline-manifest.json
+
+python3 "$ENGINE" --ledger /path/to/accept-ledger enqueue \
+  --task task_000 --candidate /path/to/candidate-manifest.json \
+  --verification /path/to/verification-receipt.json
+
+python3 "$ENGINE" --ledger /path/to/accept-ledger begin --task task_000
+# 外层 Agent: 在隔离服务实际接入候选，检查 graph/eager 命中、精度并跑三对 AISBench
+python3 "$ENGINE" --ledger /path/to/accept-ledger decide --report /path/to/aisbench-comparison.json
+# 若返回 rollback_required：外层实际恢复 incumbent、进行 smoke 检查并生成凭据
+python3 "$ENGINE" --ledger /path/to/accept-ledger confirm-rollback \
+  --receipt /path/to/rollback-receipt.json
+```
+
+`verification-receipt.json` 必须绑定 `contract_sha256`、`parent_sha256`、`candidate_sha256`，并包含布尔值 `original_verifier_passed`、`original_benchmark_passed`、`runtime_mode_verified`、`integration_correctness_passed` 均为 true，且提供非空 `verifier_artifacts`、`benchmark_artifacts` 引用。CLI 完成状态不等于这些条件。
+
+`aisbench-comparison.json` 必须绑定上述契约/父版本/候选摘要，并提供 `deployed_candidate_sha256`、`baseline_rates` 和 `candidate_rates`（**至少三对**，正向速率如总 output tokens/s，延迟必须先明确转成倒数且口径保持一致）、`whole_model_correctness_passed`、布尔 `guards`（含用户约定的 SLO、请求成功率、tokens 等），可选 `local_gain_verified` 和 `threshold`。工具对中位数正收益、基线波动与门槛做保守判断。外层必须先独立核对原始 AISBench JSON/CSV、请求数、tokens、重复性及部署版本，禁止凭手写布尔值当作真实测量。
+
+若拒绝，`rollback-receipt.json` 需含 `restored_deployment_sha256`（等于当前 incumbent）及 `smoke_correctness_passed: true`。三个 JSON 摘要和实际二进制/部署一致性是外层 Agent 的责任；当前凭据只能校验字段和文件 SHA，**不能独立证明设备确实运行对应代码**。
+
+源码与逻辑测试：
+```bash
+python3 -m unittest discover -s plugins/ops/engine/tests -p 'test_serial_acceptance.py'
+```
