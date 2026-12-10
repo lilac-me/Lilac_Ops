@@ -119,9 +119,9 @@ python3 "$ENGINE" --ledger /path/to/accept-ledger confirm-rollback \
 
 `verification-receipt.json` 必须绑定 `contract_sha256`、`parent_sha256`、`candidate_sha256`，并包含布尔值 `original_verifier_passed`、`original_benchmark_passed`、`runtime_mode_verified`、`integration_correctness_passed` 均为 true，且提供非空 `verifier_artifacts`、`benchmark_artifacts` 引用。CLI 完成状态不等于这些条件。
 
-`aisbench-comparison.json` 必须绑定上述契约/父版本/候选摘要，并提供 `deployed_candidate_sha256`、`baseline_rates` 和 `candidate_rates`（**至少三对**，正向速率如总 output tokens/s，延迟必须先明确转成倒数且口径保持一致）、`whole_model_correctness_passed`、布尔 `guards`（含用户约定的 SLO、请求成功率、tokens 等），可选 `local_gain_verified` 和 `threshold`。工具对中位数正收益、基线波动与门槛做保守判断。外层必须先独立核对原始 AISBench JSON/CSV、请求数、tokens、重复性及部署版本，禁止凭手写布尔值当作真实测量。
+`aisbench-comparison.json` 必须绑定上述契约/父版本/候选摘要，并提供 `acceptance_id`、`deployed_candidate_sha256`、`baseline_rates` 和 `candidate_rates`（**至少三对**，正向速率如总 output tokens/s，延迟必须先明确转成倒数且口径保持一致）、`whole_model_correctness_passed`、布尔 `guards`（含用户约定的 SLO、请求成功率、tokens 等），可选 `local_gain_verified` 和 `threshold`。工具对中位数正收益、基线波动与门槛做保守判断。外层必须先独立核对原始 AISBench JSON/CSV、请求数、tokens、重复性及部署版本，禁止凭手写布尔值当作真实测量。
 
-若拒绝，`rollback-receipt.json` 需含 `restored_deployment_sha256`（等于当前 incumbent）及 `smoke_correctness_passed: true`。三个 JSON 摘要和实际二进制/部署一致性是外层 Agent 的责任；当前凭据只能校验字段和文件 SHA，**不能独立证明设备确实运行对应代码**。
+若拒绝，`rollback-receipt.json` 必须绑定当前 `task`、`acceptance_id`、`rejected_candidate_sha256`、`decision_report_sha256`，并含 `restored_deployment_sha256`（等于当前 incumbent）及 `smoke_correctness_passed: true`。三个 JSON 摘要和实际二进制/部署一致性是外层 Agent 的责任；当前凭据只能校验字段和文件 SHA，**不能独立证明设备确实运行对应代码**。
 
 源码与逻辑测试：
 ```bash
