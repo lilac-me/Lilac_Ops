@@ -110,10 +110,15 @@ def dispatch(run, task_name, config, task_root, selection_scope="run", extra_env
                     result["acceptance"] = "NOT_VERIFIED"
                     result["error"] = "process group survived cleanup; quarantine NPU slot"
     except Exception as exc:
-        result["status"] = "CLI_FAILED" if proc is None or result["slot_safe_to_release"] else "UNSAFE_PROCESS_REMAINS"
         result["error"] = str(exc)
-        if proc is not None and proc.poll() is None:
-            result["slot_safe_to_release"] = cleanup_group(proc)
+        result["status"] = "CLI_FAILED"
+        if proc is not None:
+            # Any unexpected cleanup error must fail closed, including after
+            # the leader has exited. Do not trust the pre-cleanup default.
+            try:
+                result["slot_safe_to_release"] = cleanup_group(proc)
+            except Exception:
+                result["slot_safe_to_release"] = False
             if not result["slot_safe_to_release"]:
                 result["status"] = "UNSAFE_PROCESS_REMAINS"
     finally:
