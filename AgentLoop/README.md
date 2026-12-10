@@ -10,16 +10,16 @@ V2 从 `agentloop-infer-opt-lite` 派生。先在目标工作负载下收敛 TP/
 
 ## 快速开始（推荐）
 
-**主流程：** [agentloop-infer-opt](skills/agentloop-infer-opt/SKILL.md)：建立基线 → 按阶段自动找热点/融合 → 调用原版 CANNBot → 验证真实模式并保留分支 → AISBench 整网对照 → 下一点或恢复/收尾。init 同时注册 [优化原则](skills/agentloop-optimization-principles/SKILL.md)，无需新增入口。用一份 [轻量记录](skills/agentloop-optimization-principles/references/decision-record.md) 保存进度。
+**V2 主流程：** [agentloop-infer-opt](skills/agentloop-infer-opt/SKILL.md)：建立基线 → 在目标资源/负载下筛选并行策略（本轮 8 卡）→ Graph/多流检查 → 冻结真实 Shape → 选取首批 Top-3 → 多 DeepSeek/CANNBot 独立优化 → 串行整网 AISBench Accept/Rollback → 更新热点或收尾。init 同时注册 [优化原则](skills/agentloop-optimization-principles/SKILL.md)，无需新增入口。用一份 [轻量记录](skills/agentloop-optimization-principles/references/decision-record.md) 保存进度。
 
 **Codex + DeepSeek 的分工：** Codex 读取主 skill，负责运行模型、识别热点、准备真实输入、接入候选、整网验证和异常恢复；DeepSeek 通过已有 API/Agent CLI 调用原版 CANNBot skills，自主完成算子实现和原版 verify/benchmark。复杂 attention/MoE 计算核与其他融合机会一起按热点尝试，有收益就按 prefill/decode 分支保留，否则复用原实现。优化模型版本和调用入口沿用用户配置，Codex 不另写一套数值优化流程或干扰内层迭代。
 
 实机测试步骤及排障：[实机测试教程](docs/real-machine-test.md)。 正式整网性能验收优先采用 AISBench，现有 vLLM benchmark 用于采集与冒烟；已有单次结果校验器，完整回归编排待实现。
 
-采用项目级 init + Agent 对话入口，支持 Codex、Claude Code 和 OpenCode。以下以 Codex 为例；不修改全局配置，不覆盖项目已有同名 Skill，不自动拉取 CANNBot 或安装 NPU 环境。
+采用**两个 CANNBot 算子插件各自的 init.sh + AgentLoop 自身 init.sh** 和 Agent 对话入口，完整安装步骤见 [V2 初始化](docs/v2-system-first.md#初始化cannbot-两次-initsh--agentloop-一次-initsh)。采用项目级 init + Agent 对话入口，支持 Codex、Claude Code 和 OpenCode。以下以 Codex 为例；不修改全局配置，不覆盖项目已有同名 Skill，不自动拉取 CANNBot 或安装 NPU 环境。
 
 ```bash
-# 在已经具备 CANNBot 依赖的模型项目中执行
+# 务必先分别安装原版 Triton 和 Ascend C 两套 CANNBot 插件（两次 init.sh），并核对版本/工具支持；此处只是 AgentLoop 第三次 init
 cd /path/to/vllm-ascend
 bash /path/to/Lilac_Ops/AgentLoop/init.sh project codex
 # 或指定项目目录：
@@ -29,15 +29,15 @@ codex
 
 在 Agent 中输入：
 
-> 使用 agentloop-infer-opt。由 Codex 运行当前 vLLM-Ascend 模型、扫描各阶段热点与融合机会，再让 DeepSeek 通过已有 API/Agent CLI 调用原版 CANNBot skills 优化和验证。复杂 attention/MoE 计算核也纳入尝试；有收益就分别保留 prefill/decode 分支，否则复用原实现。Codex 负责同配置 AISBench 整网对照和异常恢复，按约定探索边界收尾。
+> 使用 agentloop-infer-opt V2。本轮以 8 卡为资源约束，先用真实推理工作负载与 AISBench 筛选 TP/EP/DP 以及 Graph/多流配置，再冻结 Prefill/Decode 的真实 Shape 并选首批 3 个可执行热点。派给独立 DeepSeek/CANNBot Worker 并行优化、走原版 Verify/Benchmark；由 Codex 逐个接入当前 Incumbent，AISBench 实测有收益且精度/SLO 通过才 ACCEPT，否则恢复并记录局部成果。按用户探索边界收尾，不能把 CLI 退出当作验收。
 
 Agent 负责按 Skill 编排内部脚本；用户无需手工拼接多个 Python 命令。实际启动参数、真实源码与 NPU 环境不能猜测。双插件仍需在相同 Agent 环境中提前按上游方式安装；init 仅提示项目本地依赖检测结果，不能验证 marketplace/global 安装或 NPU 可用性。现有 Triton 训练链路需要真实 latency Index.md（配置 latency_index）。当前生成/融合的自动集成与推理完整回归编排仍未闭合，不承诺一句话已能全自动完成所有优化。高级 Python 入口保留用于调试。
 
 初始化脚本的本地 smoke test：`bash scripts/test_init.sh`。
 
-## 当前开发优先级：P0 算子闭环
+## 当前开发优先级：V2 系统配置与算子闭环
 
-训练与推理分别维护独立工程，但第一阶段验收目标一致：真实 Profiling → 热点/融合机会 → 原始实现语言路由 → CANNBot Triton / Ascend C → 真实算子性能与精度验证 → 隔离集成 → 整网回归与回滚。优先跑通原生 Triton 热点、Ascend C/CANN 原生热点、同语言 Vector 融合及 MatMul 的实际形态优化。没有真实 NPU 联合测试与重复回归，不宣称稳定。其他系统优化只保留规划，不在 P0 扩展。
+训练与推理分别维护独立工程。V2 将并行策略筛选、Graph/多流分析纳入主流程，并保留真实 Profiling → 热点/融合 → CANNBot Triton/Ascend C → 原版精度/性能验证 → 隔离集成 → 串行整网回归/回滚。系统原子 Skill 目前只有适配规范，尚未完成真实插件执行桥接；不把流程说明误称为已完成自动执行器。没有真实 NPU 联合测试与重复回归，不宣称稳定。
 
 ## 能力规划
 
@@ -51,7 +51,7 @@ Agent 负责按 Skill 编排内部脚本；用户无需手工拼接多个 Python
 | 量化（W8A8/W4A8/FP8 等）、精度验收 | 规划 |
 | KVCache/权重/资源池化、Cache 系统管理 | 规划 |
 | PD 分离、跨实例 KV 传输与调度 | 规划 |
-| 并行、通信、图模式、连续批处理与多流 | 规划，已有参数寻优基础 |
+| 并行、Graph、多流与通信 | V2 已加入主 Skill 与系统优化路由规范；上游原子 Skill 调用与实机回归仍待打通 |
 
 当前算子闭环复用原版 `triton-op-generator` 与 `tilelang2ascendc-ops-generator`，AgentLoop 负责实验编排、阶段接入和服务验证。其他 model-infer 专项能力仍属规划，需在扩展任务时核实实际入口，不嵌套第二套全局优化循环。
 
@@ -117,7 +117,7 @@ python3 plugins/ops/engine/dispatch_operator_tasks.py \
   --run /path/to/run --config /path/to/cannbot-cli.json --task task_000
 ```
 
-任务来源：`requests/task_*/request.json`。每个 run 只选择一个 `--task`；下一个点使用独立 run，引用当前保留版本的有效基线和分析证据，不必因换目录重跑未改变的实验。每次执行生成独立 dispatch_*/command.log、dispatch.json，成功退出仅标记 CLI_COMPLETED_UNVERIFIED；仍需独立校验精度、性能及集成契约。该入口不会应用补丁，不证明实际插件执行正确，也不会自动回归。
+任务来源：`requests/task_*/request.json`。此单任务入口每个 run 只选择一个 `--task`；V2 多任务入口为 `dispatch_operator_batch.py`。单任务下一个点使用独立 run，引用当前保留版本的有效基线和分析证据，不必因换目录重跑未改变的实验。每次执行生成独立 dispatch_*/command.log、dispatch.json，成功退出仅标记 CLI_COMPLETED_UNVERIFIED；仍需独立校验精度、性能及集成契约。该入口不会应用补丁，不证明实际插件执行正确，也不会自动回归。
 
 
 ## 验证、恢复与停止
