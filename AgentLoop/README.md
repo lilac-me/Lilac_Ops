@@ -6,7 +6,7 @@
 
 V2 从 `agentloop-infer-opt-lite` 派生。先在目标工作负载下收敛 TP/EP/DP、Graph、多流策略，再冻结真实 prefill/decode/mixed Shape，选取多个独立热点，交由多个 DeepSeek/CANNBot Worker 并行探索，最后逐点集成并用 AISBench 验证整网。仍使用 `agentloop-infer-opt` 主入口，不嵌套 CANNBot 的全局 workflow。
 
-具体操作、运行命令、资源隔离要求和未闭合能力见 [V2 实施说明](docs/v2-system-first.md)。[系统优化 Skill](skills/inference-model-skills/system-optimization/agentloop-infer-system-opt/SKILL.md) 负责对接经过版本核实的 CANNBot parallel、graph、multi-stream、perf-breakdown 原子技能；这些上游插件未直接复制到本仓库。新增 `plugins/ops/engine/dispatch_operator_batch.py`，只并行派发已核定 task；不自动申请 NPU、不修改模型源码、不代替精度或 AISBench 验收。
+具体操作、运行命令、资源隔离要求和未闭合能力见 [V2 实施说明](docs/v2-system-first.md)。[系统优化 Skill](skills/inference-model-skills/system-optimization/agentloop-infer-system-opt/SKILL.md) 负责对接经过版本核实的 CANNBot parallel、graph、multi-stream、perf-breakdown 原子技能；这些上游插件未直接复制到本仓库。新增 `plugins/ops/engine/serial_acceptance.py` 维护单 Writer 的增量整网验收与回滚凭据；新增 `plugins/ops/engine/dispatch_operator_batch.py`，只并行派发已核定 task；不自动申请 NPU、不修改模型源码、不代替精度或 AISBench 验收。
 
 ## 快速开始（推荐）
 
