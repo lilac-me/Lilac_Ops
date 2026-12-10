@@ -94,6 +94,9 @@ def dispatch(run, task_name, config, task_root, selection_scope="run", extra_env
                 result["exit_code"] = code
                 if code == 0:
                     result["status"] = "CLI_COMPLETED_UNVERIFIED"
+                    if group_alive(proc.pid):
+                        result["status"] = "CLI_INCOMPLETE_DESCENDANTS"
+                        result["error"] = "CLI leader exited while child processes remained; cleaned before slot reuse"
             except subprocess.TimeoutExpired:
                 result["status"] = "CLI_TIMEOUT"
                 result["error"] = f"Agent CLI exceeded {timeout}s"
