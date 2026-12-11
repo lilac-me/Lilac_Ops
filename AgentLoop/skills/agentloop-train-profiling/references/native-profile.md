@@ -14,6 +14,13 @@ Qwen4 35B-A3B、32×910C、32K 的初始 35.107 s/step，经 Ulysses=2 与 HCCL 
 ```bash
 python3 scripts/export-profile.py --request worker.json --rank 0 \
   --profile-root /remote/path/to/window --output profile-rank0.tar.gz --work-dir work
-python3 scripts/analyze_collective_exposure.py ASCEND_PROFILER_OUTPUT/ascend_pytorch_profiler_0.db
+python3 scripts/analyze_collective_exposure.py ASCEND_PROFILER_OUTPUT/ascend_pytorch_profiler_0.db \
+  --scan-kernels > native-profile-scan.json
 python3 scripts/check-attention-kernel.py ASCEND_PROFILER_OUTPUT/ascend_pytorch_profiler_0.db
 ```
+
+## 扫描结果的使用
+
+- `hotspots` 保留实际输入输出 shape、dtype、format、task type 和 block 数分桶。 `kernel_families` 按 DB 中相同设备 kernel 全名跨 shape 合并，报告总桶数与排名前三的形态。组内按设备时间区间并集算时间，再扣与通信并集的交叠量。 `event_ms` 仍是逐事件累计。
+- `hosts` 用设备 connection ID 通过 `CONNECTION_IDS → PYTORCH_API` 找 Host 锚点，再检查同一线程内完整包含锚点的 CPU 区间。输出 Host operator、父算子、代表性调用链与 connection ID，按每个设备事件计数。可沿 `sample_host_chain` 识别 `fsdp::chunk_cat`、`_GatherBackward` 或 `ReduceLoss` 等上游调用。
+- `unmatched`、`anchor_only`、`ambiguous` 表示关联不完整。多个 Host 调用组共享同一 kernel family 时，按组找真实源码与候选。用单 rank 区间和 Host 链建立假设，跨 rank 到达、真实源码 dispatch 与性能收益仍需相应证据。

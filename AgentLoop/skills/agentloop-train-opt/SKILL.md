@@ -13,7 +13,7 @@ description: 编排大模型训练端到端调优。从真实训练基线和 pro
 
 ## 阶段 1 · 定量诊断并分派
 
-先量化一个代表性窗口的 Computing、已/未重叠通信和 Free，自动扫一轮真实设备热点，从关键区间、源码及运行配置提出候选。按证据和任务范围只加载适用的子 Skill：
+先按 [定量分析的统一扫描](../agentloop-train-profiling/references/native-profile.md) 运行 `--scan-kernels`，无需指定热点。以 Computing、已/未重叠通信、Free、跨 shape kernel family、Host 父算子和归因覆盖率提出候选。按证据和任务范围只加载适用的子 Skill：
 
 | 证据或目标 | 交给 | 返回给总入口 |
 | --- | --- | --- |

@@ -5,7 +5,7 @@ description: 诊断并消除或掩盖训练 collective 暴露，覆盖 HCCL、Al
 
 # 训练通信掩盖与去除
 
-1. 用 [定量分析](../agentloop-train-profiling/SKILL.md) 的采样产物按 collective、进程组、rank 数、字节、dtype、阶段和调用点分桶。核对 mesh 和 rank 映射来确认 DP/FSDP、SP、EP 或 PLE 归属。报告通信区间并集与计算交集，各分桶的 exposed time 可能彼此重叠。
+1. 用 [定量分析](../agentloop-train-profiling/SKILL.md) 的 `collectives`，按 collective、进程组、rank 数、字节、dtype、阶段和调用点分桶。读取每桶的 `hosts` 分组和代表性 Host 链，结合实际 mesh 和 rank 映射确认 DP/FSDP、SP、EP 或 PLE 归属。报告通信区间并集与计算交集，各分桶的 exposed time 可能彼此重叠。
 2. 对同组配对 rank 对齐同一次 collective，区分 peer 到达差、Host 下发、依赖、传输与缓冲区。单 rank 的小消息长尾需补相邻 rank 证据才能确定根因。
 3. 按依赖先找可消除的通信：重复 metadata、checkpoint 重算的整数路由、等形分片下可等价替换的 collectives。保留分片语义、顺序、权重缩放、可微路径和不匹配输入的 fallback。需要掩盖时再评估 bucket/prefetch、非阻塞调用、不同 stream 与 event，核对跨 rank launch 顺序和 HBM 生命周期。HCCL 环境以进程实值为准。
 4. 同时验证前反向、进程组安全、perf、HBM 和全 rank 整网步时；用同窗口复采证明次数、字节或覆盖确实变化。通信曝光变化、单 rank step 与吞吐分别报告。

@@ -3,9 +3,13 @@
 import argparse
 import bisect
 import collections
+import csv
 import json
 import pathlib
 import sqlite3
+import sys
+
+from native_host_attribution import host_attribution, summarize_hosts
 
 
 def analyze(db, bin_ms=2000):
@@ -14,19 +18,23 @@ def analyze(db, bin_ms=2000):
     ))
     ends = [end for _, end in compute]
     groups = collections.defaultdict(lambda: [0, 0, 0])
-    for name, group, ranks, count, dtype, start, end in db.execute("""
-        SELECT n.value, g.value, o.rankSize, o.count, d.name, o.startNs, o.endNs
+    connections = collections.defaultdict(list)
+    for name, group, ranks, count, dtype, start, end, conn in db.execute("""
+        SELECT n.value, g.value, o.rankSize, o.count, d.name, o.startNs, o.endNs, o.connectionId
         FROM COMMUNICATION_OP o
         JOIN STRING_IDS n ON n.id=o.opName
         JOIN STRING_IDS g ON g.id=o.groupName
         LEFT JOIN ENUM_HCCL_DATA_TYPE d ON d.id=o.dataType
+        ORDER BY o.startNs, o.connectionId
     """):
         overlap = 0
         i = bisect.bisect_right(ends, start)
         while i < len(compute) and compute[i][0] < end:
             overlap += min(compute[i][1], end) - max(compute[i][0], start)
             i += 1
-        stats = groups[name.split("__", 1)[0], group, ranks, count, dtype]
+        key = name.split("__", 1)[0], group, ranks, count, dtype
+        stats = groups[key]
+        connections[key].append(conn)
         stats[0] += 1
         stats[1] += end - start
         stats[2] += end - start - overlap
@@ -40,6 +48,7 @@ def analyze(db, bin_ms=2000):
         label = "<0.1 ms" if length < 100_000 else "0.1–1 ms" if length < 1_000_000 else "1–10 ms" if length < 10_000_000 else ">=10 ms"
         gaps[label][0] += 1
         gaps[label][1] += length
+    hosts = host_attribution(db, (conn for group in connections.values() for conn in group))
     return {
         "steps": [dict(id=i, wall_ms=(end-start)/1e6) for i, start, end in steps],
         "free_buckets": {name: dict(calls=n, ms=ns/1e6) for name, (n, ns) in gaps.items()},
@@ -47,7 +56,8 @@ def analyze(db, bin_ms=2000):
         "medium_gap_next_launch": medium_gap_launch(db, free_intervals),
         "collectives": [
             dict(op=op, group=group, ranks=ranks, elements=count, dtype=dtype,
-                 calls=n, event_ms=ns/1e6, event_ms_without_compute=exposed/1e6)
+                 calls=n, event_ms=ns/1e6, event_ms_without_compute=exposed/1e6,
+                 hosts=summarize_hosts(connections[op, group, ranks, count, dtype], hosts))
             for (op, group, ranks, count, dtype), (n, ns, exposed) in
             sorted(groups.items(), key=lambda item: item[1][2], reverse=True)
         ],
@@ -110,11 +120,26 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("db", type=pathlib.Path)
     parser.add_argument("--bin-ms", type=int, default=2000)
+    parser.add_argument("--scan-kernels", action="store_true", help="Include ranked shape buckets and kernel families.")
+    parser.add_argument("--limit", type=int, default=20, help="Kernel ranks per view when --scan-kernels is used.")
     args = parser.parse_args()
     if args.bin_ms <= 0:
         parser.error("--bin-ms must be positive")
+    if args.limit < 1:
+        parser.error("--limit must be positive")
     with sqlite3.connect(args.db.resolve().as_uri() + "?mode=ro", uri=True) as db:
-        print(json.dumps(analyze(db, args.bin_ms), ensure_ascii=False, indent=2, allow_nan=False))
+        report = analyze(db, args.bin_ms)
+        if args.scan_kernels:
+            skills = pathlib.Path(__file__).resolve().parents[2]
+            sys.path.insert(0, str(skills / "agentloop-train-compute" / "scripts"))
+            from rank_device_kernels import rank
+
+            report.update(rank(db, args.limit))
+        step_csv = args.db.with_name("step_trace_time.csv")
+        if step_csv.is_file():
+            with step_csv.open(newline="", encoding="utf-8-sig") as source:
+                report["native_step_trace_time_us"] = list(csv.DictReader(source))
+        print(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False))
 
 
 if __name__ == "__main__":
