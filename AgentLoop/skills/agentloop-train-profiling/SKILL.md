@@ -1,0 +1,14 @@
+---
+name: agentloop-train-profiling
+description: 采集和验收训练 profiling，量化 Computing、通信覆盖与 Free，给各优化领域提供同一份基线。适用于新采集、已有 trace 复核及优化后的复扫。
+---
+
+# 训练性能定量分析
+
+1. 固定 checkpoint、数据顺序、seed、精度、实际进程环境和有效工作量。每个方案先用无 profiler 的完整 optimizer step 建立端到端基准，记录 warmup、稳态窗口、全 rank 步时、物理及监督 token、loss/grad、峰值显存。并行参数有意变化时记录真实 mesh 和计数口径。
+2. 另开 profile。优先训练框架原生 profiler，也可接 AgentLoop TrainingHook。设备热点用 Level1、Text、PipeUtilization、`record_shapes=True`；需要 Host 堆栈或 CANNBot 契约时开 `with_stack`。通用排查默认预热后采一个完整 optimizer step，配对通信或慢 rank 诊断再采同组 rank。CANNBot 整网模板的采样步数取模板及任务要求。用 `step_trace_time.csv` 确认真实采样范围。
+3. 给出同一 rank/step 的 Stage、Computing、通信总量、重叠通信、未重叠通信、Free。原生 CSV 中 Stage 等于 Computing + Communication(Not Overlapped) + Free。多轨 Totals 可能重复计时。用 [区间分析脚本](scripts/analyze_collective_exposure.py) 计算 gaps 和 collective 暴露，按 [算子热点技能](../agentloop-train-compute/SKILL.md) 自动扫设备热点。
+4. 按 rank 原样归档完整 `ASCEND_PROFILER_OUTPUT`。核对原生 DB、`kernel_details.csv`、`step_trace_time.csv`、`trace_view.json`，抽查真实设备 kernel 的 shape、dtype、format 和 PMU。MindStudio Insight 导入整个目录或原生 DB。确认落盘及逐文件校验后再释放任务。
+5. 交付一份可比较的基线及候选证据。每条候选写 rank/step、时间区间、Host/设备事件和源码位置，区分已证实原因与待补证据。优化后用相同口径重采，再交给对应领域。
+
+[采集与命令参考](references/native-profile.md)。

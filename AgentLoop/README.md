@@ -1,10 +1,10 @@
 # AgentLoop Training Optimization
 
-本分支是独立的大模型训练系统优化工程，支持 Megatron 与 FSDP/FSDP2（不绑定具体 FSDP 框架）。算子优化是第一项落地能力，不是整个工程的边界。
+本分支是独立的大模型训练系统优化工程，支持 Megatron 与 FSDP/FSDP2（不绑定具体 FSDP 框架）。训练调优走一个总入口，按六个领域执行。
 
 ## 快速开始（推荐）
 
-**优化总原则：** [agentloop-optimization-principles](skills/agentloop-optimization-principles/SKILL.md)。init 自动注册该上层 Skill；主入口自动遵循，用户无需单独调用。先判断实际关键路径与整网收益预告，再选择一个算子交由 CANNBot 自主迭代，按整网实测收益与精度保留或回滚。[决策记录模板](skills/agentloop-optimization-principles/references/decision-record.md)。
+**优化总原则：** [agentloop-optimization-principles](skills/agentloop-optimization-principles/SKILL.md)。init 自动注册该上层 Skill；主入口自动遵循，用户无需单独调用。先判断实际关键路径与整网收益预告，再选择可归因的优化单元，按整网实测收益与精度保留或回滚。[决策记录模板](skills/agentloop-optimization-principles/references/decision-record.md)。
 
 实机测试步骤及排障：[实机测试教程](docs/real-machine-test.md)。
 
@@ -21,28 +21,26 @@ claude
 
 在 Agent 中输入：
 
-> 使用 agentloop-train-opt，基于当前项目的训练启动脚本，采集 Level1 Profiling，识别热点，按真实实现语言调用 CANNBot Triton/Ascend C 优化算子，验证精度和性能，并报告整网收益。
+> 使用 agentloop-train-opt，先量化当前训练的计算、通信和 Free，再按关键路径优化并行、算子、显存、下发或通信，复采并报告整网收益。
 
 Agent 负责按 Skill 编排内部脚本；用户无需手工拼接多个 Python 命令。实际启动参数、真实源码与 NPU 环境不能猜测。双插件仍需在相同 Agent 环境中提前按上游方式安装；init 仅提示项目本地依赖检测结果，不能验证 marketplace/global 安装或 NPU 可用性。现有 Triton 训练链路需要真实 latency Index.md（配置 latency_index）。当前 Ascend C 与融合的自动集成仍未闭合，不承诺一句话已能全自动完成所有优化。高级 Python 入口保留用于调试。
 
 初始化脚本的本地 smoke test：`bash scripts/test_init.sh`。
 
-## 当前开发优先级：P0 算子闭环
+## 编排与领域入口
 
-训练与推理分别维护独立工程，但第一阶段验收目标一致：真实 Profiling → 热点/融合机会 → 原始实现语言路由 → CANNBot Triton / Ascend C → 真实算子性能与精度验证 → 隔离集成 → 整网回归与回滚。优先跑通原生 Triton 热点、Ascend C/CANN 原生热点、同语言 Vector 融合及 MatMul 的实际形态优化。没有真实 NPU 联合测试与重复回归，不宣称稳定。其他系统优化只保留规划，不在 P0 扩展。
+[训练调优总入口](skills/agentloop-train-opt/SKILL.md) 负责参数确认、定量诊断、领域分派、组合实验与整网验收。按项目级 init 注册，按实际证据加载相应 Skill。
 
-## 能力规划
-
-| 优化领域 | 当前状态 |
+| 领域 Skill | 负责 |
 | --- | --- |
-| 训练拉起、固定 Step Profiling、性能/精度基线 | 已有接口，待实机验收 |
-| Vector 融合机会、MatMul MFU、Triton / Ascend C 路由 | 已有分析与任务生成，融合/Ascend C 自动集成待实现 |
-| 已有 Triton 算子优化、补丁集成与整网回归 | 已有编排，待实机验收 |
-| 通信与计算通信掩盖（TP/DP/PP/EP/FSDP） | 规划 |
-| 并行策略、流水线调度、显存及重计算 | 规划 |
-| 集群拓扑、跨节点带宽、负载不均、规模扩展与快恢复 | 规划 |
+| [定量分析](skills/agentloop-train-profiling/SKILL.md) | 基线、原生 Level1 采集及完整目录校验、设备时间分解 |
+| [并行策略](skills/agentloop-train-parallel/SKILL.md) | mesh、SP/EP/FSDP、token 口径及拓扑对照 |
+| [计算算子](skills/agentloop-train-compute/SKILL.md) | 真实设备热点、CANNBot 语言路由、单算子精度及性能 |
+| [显存](skills/agentloop-train-memory/SKILL.md) | HBM、OOM、activation/optimizer swap、重计算 |
+| [Free 消除](skills/agentloop-train-free/SKILL.md) | Host 下发、队列、stream/event 与阶段空档 |
+| [通信掩盖与去除](skills/agentloop-train-communication/SKILL.md) | 进程组、暴露通信、peer 等待、去除或掩盖 collective |
 
-训练入口负责固定训练负载、采集与验收；后续按优化领域扩展独立 Skill，不把通信、集群等任务强行交给算子生成器。训练与推理分别维护独立分支，不共享运行时或整网验收入口。本分支不包含推理服务、量化部署、KVCache 池化、PD 调度等推理专项能力。
+领域 Skill 内含可复用流程和 Qwen4 32K 场景证据。现有算子引擎继续承接具体算子任务；训练系统方案由 Agent 执行实验并验收。
 
 ## 目录
 

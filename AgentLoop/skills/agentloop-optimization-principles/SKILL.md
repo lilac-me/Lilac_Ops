@@ -5,7 +5,7 @@ description: Mandatory system-level decision policy for AgentLoop optimization. 
 
 # AgentLoop 优化总原则
 
-**目标是实际端到端收益，而不是单算子加速、MFU、Kernel 数量或优化次数。** 本 Skill 是训练、推理和后续专项优化的上层决策规则；领域 Skill 决定具体工具和实现。当前 P0 仅做算子优化，不因此扩大范围。
+**以实际端到端收益验收。** 本 Skill 提供上层决策规则，领域 Skill 决定具体工具和实现。训练从 [总入口](../agentloop-train-opt/SKILL.md) 进入。
 
 ## 1. 固定真实问题与验收目标（先于优化）
 
@@ -44,11 +44,11 @@ e2e_speedup_est = 1 / (1 - p + p/s)
 
 例（纯示意）：若实际关键路径暴露占比 10%、预计单算子加速 2x，则整网时间预计下降 5%、同工作量理论吞吐提升约 5.26%；若实际完全被掩盖，则当前模型下无直接时间收益。不要将示例数值当作真实测量。
 
-## 4. 每轮仅选择一个优化单元
+## 4. 以可归因的优化单元做实验
 
-在调用 CANNBot 或执行优化之前，将决策记录为本轮 `optimization-decision.md`（见 [轻量记录模板](references/decision-record.md)）。记录 baseline、主指标/门槛、候选排序、trace 证据、收益预估及选定对象；保留其它候选为 DEFERRED。已有分析阶段可以列出多个候选，但不能一次修改多个独立算子。
+在调用 CANNBot 或执行优化之前，将决策记录为本轮 `optimization-decision.md`（见 [轻量记录模板](references/decision-record.md)）。记录 baseline、主指标/门槛、候选排序、trace 证据、收益预估及选定对象。单算子事务一次验证一个算子或不可拆分的融合子图。
 
-- 一个优化单元 = 一个真实算子，或一个数据流合法且不可拆分的融合子图；核实 source/dispatch、真实 shape/dtype/stride/layout 与独立 reference。
+- 算子改动先核实 source/dispatch、真实 shape/dtype/stride/layout 与独立 reference。系统改动以可归因的方案为单元，例如调整 SP 及由此必须同步修改的 batch/mesh 参数。可从多个领域选取兼容候选做独立组合对照，组合收益只归因到集合。单项的固定百分比不作为组合实验准入条件。
 - 已有 Triton → CANNBot triton-op-generator；已有 Ascend C/CANN 原生计算 → tilelang2ascendc-ops-generator（内建源不可见则等价替代，不冒称改原内建源码）；混合/未知先核实或拆分。Vector 考虑融合，MatMul 根据真实形态判断 MFU/Latency，不能强制所有算子同一目标。
 - AgentLoop 只负责选择、交付和整网验收；CANNBot 在该单元内部自主多轮分析、优化、精度与性能验证，按其退出条件交付最佳合格版本。无需每次单算子迭代都重跑整网，也不以 2x/固定 MFU 为最终保留条件。
 - 性能基线是真实原算子/完整原序列，不得用慢 reference 冒充原实现；融合需验证真实依赖、别名、外部消费者、训练前反向或推理状态/KVCache/跨请求隔离等约束。
@@ -62,6 +62,6 @@ e2e_speedup_est = 1 / (1 - p + p/s)
 - ACCURACY_FAILED / PERFORMANCE_REGRESSION：精度或保护指标失败；回滚。
 - NOT_VERIFIED：没有完整真实整网对照、工作量不一致、未证明新实现执行或证据不足；不计入收益、不合入。
 
-报告必须分开记录单算子实测、整网预测、整网实测与最终状态。下一个优化单元以最新保留版本重新建立 baseline 和关键路径分析，不重复归因旧收益，不将多个算子的孤立预测相加。系统优化未来也遵守相同规则，届时以一个可归因的方案为优化单元，不强行套用算子工具。
+报告分开记录局部实测、整网预测、整网实测与最终状态。下一个优化单元以最新保留版本重新建立 baseline 和关键路径分析。组合方案与各单项预测分开记录。
 
 当前 Skill 是 Agent 决策规范，不是自动关键路径解析器或收益预测引擎。执行前必须读取并遵守；现有脚本无法自动证明所有 trace 依赖、预测及推理验收，缺证据应如实标记，不声称自动门禁已全部实现。

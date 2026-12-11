@@ -9,10 +9,10 @@ for tool in claude codex opencode; do
   bash "$ROOT/init.sh" project "$tool" "$target"
   bash "$ROOT/init.sh" project "$tool" "$target"
   case "$tool" in claude) rel=.claude/skills;; codex) rel=.agents/skills;; opencode) rel=.opencode/skills;; esac
-  test -L "$target/$rel/agentloop-train-opt"
-  test -f "$target/$rel/agentloop-train-opt/SKILL.md"
-  test -L "$target/$rel/agentloop-optimization-principles"
-  test -f "$target/$rel/agentloop-optimization-principles/SKILL.md"
+  for skill in agentloop-optimization-principles agentloop-train-{opt,profiling,parallel,compute,memory,free,communication}; do
+    test -L "$target/$rel/$skill"
+    test -f "$target/$rel/$skill/SKILL.md"
+  done
   test -f "$target/$rel/agentloop-optimization-principles/references/decision-record.md"
 done
 target="$TMP/conflict"

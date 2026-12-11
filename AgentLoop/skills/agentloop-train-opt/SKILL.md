@@ -1,32 +1,35 @@
 ---
 name: agentloop-train-opt
-description: Optimize hot operators of a Megatron or FSDP training model using profiling and CANNBot Triton/Ascend C skills.
+description: 编排大模型训练端到端调优。从真实训练基线和 profile 出发，按定量分析、并行、计算算子、显存、Free、通信领域执行，并复采和验收组合方案。
 ---
 
-# 训练算子优化
+# AgentLoop 训练调优总入口
 
-## 强制上层优化原则
+从本文件实际路径定位 AgentLoop 根目录，即 `skills/` 的父目录。先读 [优化总原则](../agentloop-optimization-principles/SKILL.md)，保存同一份 [决策记录](../agentloop-optimization-principles/references/decision-record.md)。以真实训练入口、checkpoint、数据、卡型、mesh、精度及用户目标为准。
 
-所有优化任务先读取 `skills/agentloop-optimization-principles/SKILL.md`（agentloop-optimization-principles），在选择算子、调用 CANNBot 之前完成真实关键路径诊断、端到端收益预告及唯一优化单元决策，按其模板记录 `optimization-decision.md`。缺关键路径证据不得把 kernel 累计耗时当整网占比；只有整网实测正收益且精度/保护指标通过才保留。该规则优先于领域 Skill 的默认候选排序和局部性能目标；不新增独立用户操作入口。
+## 阶段 0 · 确认范围与基线
 
-实际执行：已有 profile 可先分析；若使用 prepare 发现候选，默认选出的 Triton 只是一项待核定建议，不等于收益排序。先根据原则评审候选、写决策记录，再明确 target_operator；若与当前 run 的 selected_operator 不一致，重新 prepare 指定目标，禁止直接 tune/finish 未评审的候选。生成/融合仍需独立集成验收。
+使用 [定量分析](../agentloop-train-profiling/SKILL.md) 核对现有 profile 或补采。冻结同实际工作量的无 profiler 基准，记录主指标、数值和资源约束。明确要求仅分析或核对时，基于已有证据完成该阶段及相应领域诊断。
 
+## 阶段 1 · 定量诊断并分派
 
-1. 从本 SKILL.md 的实际源路径定位 AgentLoop 根（本文件位于 skills/agentloop-train-opt/）；读取 README.md、训练后端及 operator-routing 说明。
-2. 使用用户真实训练命令，优先复用原生 profiler；需要时对接 TrainingHook。默认 20 个完整训练 step，10 个预热，1 个 profiler warmup，3 个 active；Level1、Text、PipeUtilization、record_shapes、with_stack。固定 checkpoint/数据/seed/并行/精度。
-3. Agent 负责构建 model-pass 配置并执行 model_hotspot.py prepare；真实源码映射和 profiler 导出不能猜测。若已有 profile 可走算子级分析。现有 Triton 调优须配置实际安装的 triton-latency-optimizer/references/Index.md 的绝对路径（latency_index）；若需原 vendor 依赖，使用旧 install.sh 显式安装，不自动克隆。
-4. 读取本轮 operators/*/prompt.txt，调用已安装 CANNBot Skill 执行；已有 Triton 路径通过 tune 或当前 Agent 完成。已确认 Ascend C/融合任务读取 generation_requests/task_*/request.json 与 prompt.txt，当前 Agent 直接调用相应插件，或可选 dispatch_operator_tasks.py；不得伪造 upstream CLI。
-5. 真实前向/反向精度与性能验收；原 Triton 单文件合格补丁走 finish，统一整网对照并回滚。Ascend C/融合多文件集成门禁尚未完成，单独交付待验收补丁，不宣称整网优化成功。
+先量化一个代表性窗口的 Computing、已/未重叠通信和 Free，自动扫一轮真实设备热点，从关键区间、源码及运行配置提出候选。按证据和任务范围只加载适用的子 Skill：
 
-本 Skill 是用户唯一推荐的交互入口；不要要求用户逐条运行内部 Python 命令。先解析用户给出的真实项目、模型、启动命令、工作负载、NPU 环境及优化目标，缺失的必要信息才询问。只处理 P0 算子优化，不扩展其他系统优化。安装的 CANNBot 插件必须能被当前 Agent 发现；若缺少，说明需要先按对应上游 init.sh 安装。保持原始算子实现语言，Triton 使用 triton-op-generator，Ascend C/CANN Native 使用 tilelang2ascendc-ops-generator；未知或混合语言先核实或拆分，连续 Vector 融合须确认真实数据依赖。MatMul 按真实形态分析 MFU，性能基线必须是原实际实现或完整原序列，不能使用不等价的参考实现。不得编造结果或自动修改生产源码。
+| 证据或目标 | 交给 | 返回给总入口 |
+| --- | --- | --- |
+| 缺 profile、采样窗口、设备 shape/PMU 或统一计时口径 | [定量分析](../agentloop-train-profiling/SKILL.md) | 样本、基线、时间分解与候选定位 |
+| mesh、SP/EP、分片、microbatch 或并行流水失衡 | [并行策略](../agentloop-train-parallel/SKILL.md) | 实际拓扑、工作量、跨域影响与拓扑对照 |
+| 设备 kernel 热点、低 MFU、Sort、GEMM/GMM 或融合 | [计算算子](../agentloop-train-compute/SKILL.md) | 原实现、形态、精度及 CANNBot/真机结果 |
+| HBM、OOM、激活/optimizer swap、重计算或预取 | [显存](../agentloop-train-memory/SKILL.md) | 压力来源、各 rank 峰值、配置和容量/吞吐对照 |
+| Free、Host 下发、stream/event、队列或阶段空档 | [Free 消除](../agentloop-train-free/SKILL.md) | 区间分桶、依赖归因和调度对照 |
+| 裸露通信、慢 peer、冗余 collective 或多流掩盖 | [通信掩盖与去除](../agentloop-train-communication/SKILL.md) | 通信归属、暴露与替换/消除证据 |
 
+跨领域候选共享同一 baseline、rank/step 和证据路径。例如：关 SP 由并行负责，显存核查 32K 是否稳态可放下，通信复核 SP collective，Free 核查空档是否转移。明显热点直接进入对应领域诊断。
 
+## 阶段 2 · 实验与组合
 
-## 端到端收益硬门禁
+按实际关键路径选择可归因的优化单元，写收益预告、假设和回滚条件。算子事务由计算 Skill 进入现有 CANNBot 流程。系统候选按需单项验证，允许把并行、算子、显存、下发和通信等兼容改动叠加测试；单项未过固定百分比可以参与组合。用组合实测记录净收益，不累加单项百分比。
 
-单算子收益不是交付目标；只有同真实 workload 下整网主指标出现超过噪声且达到预设最低门槛的正收益，精度及保护指标同时通过，才计入有效优化。无整网收益、退化或未验证均不得作为优化成功交付。详见 AgentLoop 根目录 docs/e2e-acceptance.md。
+## 阶段 3 · 复采、验收与归档
 
-
-## 单算子事务（当前执行原则）
-
-每轮从当前已保留的模型版本出发，只选一个热点算子或一个不可拆分的融合算子组。AgentLoop 不干预 CANNBot 内部每一次代码迭代；由 CANNBot 自主执行分析、改写、精度与性能测量，按其退出条件交付最佳合格实现。整网只对该实现做独立对照；无需达到固定的单算子 2×/MFU 目标，只要满足单算子交付契约且实际整网收益超过预设噪声门槛、精度不劣化即可保留。失败或无收益回滚；下一候选必须以最新保留版本重新建立基线，禁止把多个算子的收益混在一起归因。第一版不自动循环所有候选。训练配置可选 target_operator（精确候选名称；融合用 operator_routes.json 的完整 name）；不指定则选择第一个可自动调优的 Triton 候选，其余标记 DEFERRED。生成/融合任务需要明确选定，当前仍需独立集成与回归，不能走现有 Triton finish 门禁。
+用同口径重采并自动复扫，核对改动实际生效。用独立、无 profiler 的整网窗口验收工作量、主指标、数值和 HBM 等保护指标，按 [整网验收](../../docs/e2e-acceptance.md) 记录保留、回滚或待验证。归档完整 profiling 目录、实测证据与最终配置；单项与组合结论分别记录。把可迁移经验补到对应领域参考。
