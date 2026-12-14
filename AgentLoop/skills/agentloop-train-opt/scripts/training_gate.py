@@ -27,6 +27,7 @@ def check_policy(policy):
         number(rtol)
     require(type(policy.get("require_determinism", True)) is bool, "invalid determinism flag")
     require(type(policy.get("require_packing", False)) is bool, "invalid packing flag")
+    require(type(policy.get("require_real_images", False)) is bool, "invalid image workload flag")
     require(0 < number(policy["min_gain"]) < 1, "invalid min_gain")
     require(number(policy["hbm_limit_mib"]) > 0, "invalid HBM limit")
     number(policy["reserved_delta"])
@@ -84,6 +85,20 @@ def check_run(run, policy):
     if any("packing" in row for row in rows) or policy.get("require_packing", False):
         require(all(isinstance(row.get("packing"), str) and row["packing"].strip() for row in rows),
                 "missing packing digest")
+    if policy.get("require_real_images"):
+        require(run.get("data_kind") == "real", "real training data required")
+        for row in rows:
+            counts = row.get("image_workload")
+            require(isinstance(counts, list) and len(counts) == 2 and
+                    all(type(v) is int and v >= 0 for v in counts) and
+                    counts[1] >= counts[0] and bool(counts[0]) == bool(counts[1]),
+                    "missing or invalid real image and patch counts")
+            if counts[0]:
+                digest = row.get("image_digest")
+                require(isinstance(digest, str) and len(digest) == 64 and
+                        all(c in "0123456789abcdef" for c in digest), "missing ordered image SHA-256")
+        require(any(row["image_workload"][0] for row in rows[max(1, start):end]),
+                "no real images in timed steps after first optimizer update")
     for row in rows:
         require(row["batch"] and len(row["tokens"]) == 2 and
                 all(type(x) is int and x > 0 for x in row["tokens"]) and
@@ -99,7 +114,11 @@ def check_run(run, policy):
                                      rel_tol=1e-6), "invalid completion time")
     require(number(run["max_peak_reserved_bytes"]) > 0, "allocator data")
     require(0 < number(run["hbm_max_mib"]), "missing HBM samples")
-    return run["identity"], run["deterministic"], [(s["batch"], s.get("packing"), s["tokens"], s["lr"]) for s in rows]
+    workload = [(s["batch"], s.get("packing"), s["tokens"], s["lr"]) for s in rows]
+    if policy.get("require_real_images"):
+        workload = [fields + (s["image_workload"], s.get("image_digest"))
+                    for fields, s in zip(workload, rows)]
+    return run["identity"], run["deterministic"], workload
 
 
 def config(run):
@@ -114,7 +133,7 @@ def evaluate(policy, controls, candidates, evidence, original=None):
     require(len({r["run_tag"] for r in runs}) == len(runs), "duplicate run")
     identity = check_run(controls[0], policy)
     for r in runs[1:]:
-        require(check_run(r, policy) == identity, "different checkpoint, batch, packing, token counts or LR")
+        require(check_run(r, policy) == identity, "different checkpoint, batch, packing, image workload, token counts or LR")
     for group in (controls, candidates):
         require(all(config(r) == config(group[0]) for r in group), "config changed across repeats")
     if original is None:

@@ -19,6 +19,8 @@ description: 编排大模型训练端到端调优。从真实训练基线和 pro
 
 使用 [定量分析](../agentloop-train-profiling/SKILL.md) 核对现有 profile 或补采。冻结同实际工作量的无 profiler 基准，记录主指标、数值和资源约束。预先冻结逐步 loss、梯度范数界限及重复次数。先验证同配置 A/A 和每步输入摘要，超界先修复控制。明确要求仅分析或核对时，基于已有证据完成该阶段及相应领域诊断。
 
+图文任务先查数据与真实分支。纯文本 mock 只能验文本路径。按 [适配器契约](references/adapter.md) 启用 `require_real_images`，用真实样本覆盖更新后的反向、代表性图像密度和峰值。基线 OOM 时先保留失败位置与输入证据，交给 [显存技能](../agentloop-train-memory/SKILL.md) 恢复可运行基线。合成与真实场景分别报告，不能直接计算优化收益。
+
 ## 阶段 1 · 定量诊断并分派
 
 先按 [定量分析的统一扫描](../agentloop-train-profiling/references/native-profile.md) 运行 `--scan-kernels`，无需指定热点。以 Computing、已/未重叠通信、Free、跨 shape kernel family、Host 父算子和归因覆盖率提出候选。用 [plan_round.py](scripts/plan_round.py) 生成全领域队列，逐项记录执行、延期或不适用及证据。按证据加载对应子 Skill：

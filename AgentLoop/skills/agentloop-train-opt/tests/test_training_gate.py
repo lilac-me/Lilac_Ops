@@ -32,6 +32,36 @@ class GateTest(unittest.TestCase):
     def gate(self):
         return evaluate(self.p, self.a, self.b, self.e)
 
+    def test_real_image_gate_excludes_dummy_and_warmup(self):
+        self.p["require_real_images"] = True
+        with self.assertRaisesRegex(ValueError, "real training data"):
+            self.gate()
+        for r in self.a + self.b:
+            r["data_kind"] = "real"
+            for row in r["samples"]:
+                if row["step"] == 1:
+                    row["image_digest"] = "a" * 64
+                row["image_workload"] = [1, 256] if row["step"] == 1 else [0, 0]
+        with self.assertRaisesRegex(ValueError, "after first optimizer update"):
+            self.gate()
+        for r in self.a + self.b:
+            r["samples"][1]["image_workload"] = [3, 768]
+        with self.assertRaisesRegex(ValueError, "ordered image"):
+            self.gate()
+        for r in self.a + self.b:
+            r["samples"][1]["image_digest"] = "b" * 64
+        self.assertTrue(self.gate()["accepted"])
+        self.b[0]["samples"][1]["image_digest"] = "c" * 64
+        with self.assertRaisesRegex(ValueError, "image workload"):
+            self.gate()
+        self.b[0]["samples"][1]["image_digest"] = "b" * 64
+        self.b[0]["samples"][1]["image_workload"] = [3, 800]
+        with self.assertRaisesRegex(ValueError, "different checkpoint"):
+            self.gate()
+        self.b[0]["samples"][1]["image_workload"] = [0, 4]
+        with self.assertRaisesRegex(ValueError, "invalid real image"):
+            self.gate()
+
     def test_repeated_matched_windows(self):
         self.assertTrue(self.gate()["accepted"])
         self.e["dispatch_verified"] = False
