@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from training_gate import evaluate
-from plan_round import compare, plan
+from plan_round import collective_changes, compare, plan
 
 
 def run(tag):
@@ -89,6 +89,19 @@ class GateTest(unittest.TestCase):
         self.assertEqual(self.gate()["status"], "ACCURACY_FAILED")
         self.b[0]["hbm_max_mib"] = 61
         self.assertEqual(self.gate()["status"], "MEMORY_FAILED")
+
+    def test_same_host_and_group_other_message_remains(self):
+        ar = dict(op="sum", group="ring", ranks=2, elements=64, dtype="bf16",
+                  calls=5, event_ms_without_compute=12,
+                  hosts=dict(statuses=dict(linked=5), groups=[dict(calls=5, sample_host_chain=["grad"])]))
+        other = dict(ar, elements=4)
+        rs = dict(ar, op="scatter", elements=32)
+        result = collective_changes([ar, other], [rs, other])
+        by_size = {row["elements"]: row for row in result["buckets"]}
+        self.assertIsNone(by_size[64]["after"])
+        self.assertIsNone(by_size[32]["before"])
+        self.assertEqual(by_size[4]["after"]["calls"], 5)
+        self.assertFalse(collective_changes([{}], [])["complete"])
 
     def test_failed_mesh_bundle_gets_a_control(self):
         for run in self.b:

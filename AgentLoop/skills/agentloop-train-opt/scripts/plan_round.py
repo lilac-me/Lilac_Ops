@@ -118,6 +118,34 @@ def plan(scan, ledger):
                 worklist=dispatch(domains))
 
 
+def collective_changes(before, after):
+    """Match only exact profiler buckets. Verify group membership with the launcher."""
+    def index(rows):
+        result = {}
+        for row in rows:
+            fields = ("op", "group", "ranks", "elements", "dtype", "calls")
+            if any(row.get(k) is None for k in fields):
+                return None
+            hosts = row.get("hosts") or {}
+            key = tuple(row[k] for k in fields[:-1])
+            if key in result:
+                raise ValueError("duplicate collective bucket")
+            result[key] = dict(calls=row["calls"], linked=hosts.get("statuses", {}).get("linked", 0),
+                               chains=[dict(chain=g["sample_host_chain"], calls=g["calls"])
+                                       for g in hosts.get("groups", [])],
+                               exposed_ms=row["event_ms_without_compute"])
+        return result
+    a, b = index(before), index(after)
+    if a is None or b is None:
+        return dict(complete=False, buckets=[])
+    buckets = []
+    for key in sorted(set(a) | set(b), key=str):
+        op, group, ranks, count, dtype = key
+        buckets.append(dict(op=op, group=group, ranks=ranks, elements=count, dtype=dtype,
+                            before=a.get(key), after=b.get(key)))
+    return dict(complete=True, buckets=buckets)
+
+
 def compare(before, after):
     """Track changes to the same rank's decomposition separately from training time."""
     a, b = (plan(scan, {})["domains"] for scan in (before, after))
@@ -136,6 +164,7 @@ def compare(before, after):
                          delta_outside_comm_ms=last.get("outside_comm_ms", 0) - first.get("outside_comm_ms", 0)))
     rows.sort(key=lambda r: -abs(r["delta_outside_comm_ms"]))
     return dict(delta_ms=delta, families=rows,
+                collectives=collective_changes(a["communication"], b["communication"]),
                 grew=[k for k in ("compute_ms", "exposed_ms", "free_ms") if delta[k] > 0],
                 coverage_known=all(scan.get("scan_coverage", {}).get("truncated") is False
                                    for scan in (before, after)))
