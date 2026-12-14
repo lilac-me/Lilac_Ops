@@ -92,6 +92,13 @@ class PipelineTests(unittest.TestCase):
         (out/'report.md').write_text('算子级归因；替换回图由外层执行。\n调优过程 triton-latency-optimizer scan_complete')
         return out,summary
 
+    def test_small_candidates_survive_training_default(self):
+        self.worker.write_text(WORKER.replace("('other_kernel',25)", "('other_kernel',1)"))
+        self.cfg["analyzer"] = {"max_shapes": 4}
+        flow.write(self.config, self.cfg)
+        state = flow.read(self.prepare() / "state.json")
+        self.assertIn("other_kernel", {task["name"] for task in state["tasks"]})
+
     def test_one_profile_fixed_batch_one_regression(self):
         run=self.prepare()
         self.deliver(run)

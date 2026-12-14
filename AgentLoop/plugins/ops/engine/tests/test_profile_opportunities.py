@@ -31,7 +31,7 @@ class OpportunityTests(unittest.TestCase):
                              row("aclnnMatMul", "MatMulV2", "AI_CORE", 10, 20),
                              row("silu_kernel", "Silu", "AI_VECTOR_CORE", 0, 4),
                              row("add_kernel", "Add", "AI_VECTOR_CORE", 31, 4, 1)])
-            (root / "step_trace_time.csv").write_text("Step\\n1\\n".replace("\\\\n", "\\n"))
+            (root / "step_trace_time.csv").write_text("Step\n1\n")
             (root / "trace_view.json").write_text("[]")
             self.assertGreater(check_profile(root)["shape_rows"], 0)
             result = identify(path, ["1"])
@@ -45,7 +45,7 @@ class OpportunityTests(unittest.TestCase):
     def test_missing_timing_suppresses_fusion(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "kernel_details.csv"
-            path.write_text("Step Id,Name,Duration(us),Accelerator Core,Stream ID,Input Shapes,Input Data Types\\n1,silu_kernel,10,AI_VECTOR_CORE,0,4,BF16\\n".replace("\\\\n", "\\n"))
+            path.write_text("Step Id,Name,Duration(us),Accelerator Core,Stream ID,Input Shapes,Input Data Types\n1,silu_kernel,10,AI_VECTOR_CORE,0,4,BF16\n")
             result = identify(path, ["1"])
             self.assertFalse(result["fusion_scan_complete"])
             self.assertEqual(result["vector_fusion"], [])

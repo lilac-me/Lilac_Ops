@@ -48,7 +48,7 @@
     }
   },
   "analyzer": {
-    "bottleneck_threshold": 0.03,
+    "bottleneck_threshold": 0.0,
     "max_shapes": 5,
     "fusion_max_gap_us": 5
   },

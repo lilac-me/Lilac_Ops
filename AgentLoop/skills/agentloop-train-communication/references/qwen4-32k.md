@@ -24,4 +24,4 @@
 
 普通对象版在同一 Merlin trial 上完成另一个 20 步无 profiler 窗口，16.239 s/step、64,571 物理 token/s，较改动前 SP=1 吞吐 +2.68%。与仅确认发送 Sort 生效的 16.152 s/step 相差 87 ms，峰值 allocator 47.15/52.22 GiB，采样最满卡约有 5.90 GiB。用候选三组数据区分发送 Sort 的整网收益与路由复用的结构性收益。
 
-最终同 shape 复采验证两个发送端 AI CPU Sort 消失，仅前向剩一次 MIX_AIV，3.54 ms；两次接收 Sort 保留。32-rank PLE collective 由 7 次降到 5 次，重算时的 INT64 count AllToAll 和 4,194,304 元素请求 AllToAllV 消失。结果 AllToAllV 前向、重算各一次，另一次梯度 AllToAllV。重算 BF16 结果通信从仅发送 Sort 轮的 56.9 ms 变为 92.0 ms，需跨 rank 到达时间才能归因。Level1 rank 0 step 11 中，最终 Stage 16.045 s、未重叠通信 0.694 s、Free 0.584 s；仅发送 Sort 轮分别为 16.402/0.552/1.003 s。单 rank Free 和通信曝光会随 peer 到达时机变化，方案默认值按无 profiler 全 rank 步速、显存和重复验证决定。此轮发送 Sort 为推荐性能配置，路由复用保持可选。
+最终同 shape 复采验证两个发送端 AI CPU Sort 消失，仅前向剩一次 MIX_AIV，3.54 ms；两次接收 Sort 保留。32-rank PLE collective 由 7 次降到 5 次，重算时的 INT64 count AllToAll 和 4,194,304 元素请求 AllToAllV 消失。结果 AllToAllV 前向、重算各一次，另一次梯度 AllToAllV。重算 BF16 结果通信从仅发送 Sort 轮的 56.9 ms 变为 92.0 ms，需跨 rank 到达时间才能归因。Level1 rank 0 step 11 中，最终 Stage 16.045 s、未重叠通信 0.694 s、Free 0.584 s；仅发送 Sort 轮分别为 16.402/0.552/1.003 s。单 rank Free 和通信曝光会随 peer 到达时机变化，方案默认值按无 profiler 全 rank 步速、显存和重复验证决定。这两项仅作性能候选，发送排序改变同键顺序，必须补梯度和整网精度对照后才可保留。

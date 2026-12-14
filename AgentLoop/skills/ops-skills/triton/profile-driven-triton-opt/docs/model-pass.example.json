@@ -37,7 +37,7 @@
     }
   },
   "analyzer": {
-    "bottleneck_threshold": 0.03,
+    "bottleneck_threshold": 0.0,
     "max_shapes": 5
   },
   "operator_config": {

@@ -11,6 +11,7 @@ sys.path[:0] = [
 ]
 from native_host_attribution import host_attribution, summarize_hosts
 from rank_device_kernels import rank
+from analyze_collective_exposure import classify_gaps, long_gap_context
 
 
 class NativeProfileScanTest(unittest.TestCase):
@@ -59,6 +60,48 @@ class NativeProfileScanTest(unittest.TestCase):
         hosts = {x["host_operator"]: x for x in family["hosts"]["groups"]}
         self.assertEqual(hosts["aten::test"]["host_parent"], "fsdp::outer")
         self.assertNotIn("cross_thread", hosts["aten::test"]["sample_host_chain"])
+
+    def test_same_parent_in_nested_backward_is_separate(self):
+        self.db.executescript("""
+            INSERT INTO STRING_IDS VALUES (13,'OtherBackward0');
+            INSERT INTO PYTORCH_API VALUES ('490','560',1,NULL,8);
+            INSERT INTO PYTORCH_API VALUES ('480','570',1,NULL,9);
+            INSERT INTO PYTORCH_API VALUES ('470','580',1,NULL,13);
+        """)
+        rows = rank(self.db, 5)["kernel_families"][0]["hosts"]["groups"]
+        self.assertEqual(len(rows), 2)
+        self.assertEqual({r["backward_context"] for r in rows}, {False, True})
+        self.assertEqual({r["host_parent"] for r in rows}, {"fsdp::outer"})
+        self.assertEqual(sum(r["calls"] for r in rows), 2)
+
+    def test_long_gap_uses_same_thread_with_clipped_span(self):
+        self.db.executescript("""
+            INSERT INTO STRING_IDS VALUES (13,'before_launch'),(14,'wrong_thread');
+            INSERT INTO PYTORCH_API VALUES
+              ('2000000','14000000',1,NULL,13),('4000000','7000000',2,NULL,14);
+        """)
+        rows = long_gap_context(self.db, [(0,10000000)], {10000000: {(101, 100, "k")}})
+        self.assertEqual(rows[0]["next_host"]["host_tid"], 1)
+        self.assertEqual([r["name"] for r in rows[0]["midpoint_spans"]], ["before_launch"])
+        self.assertEqual(rows[0]["midpoint_spans"][0]["overlap_ms"], 8)
+
+    def test_long_gaps_and_ambiguous_connections(self):
+        gaps = [(0, 100000), (200000, 1200000), (2000000, 12000000)]
+        events = {100000: {(1, -1, "k")}, 1200000: {(2, 0, "r"), (3, 0, "r")},
+                  12000000: {(4, 5000000, "s")}}
+        report = classify_gaps(gaps, events)
+        self.assertEqual(report["0.1–1 ms"]["before_gap"]["calls"], 1)
+        self.assertIn("unmatched_or_ambiguous", report["1–10 ms"])
+        long = report[">=10 ms"]["inside_gap"]
+        self.assertEqual(long["ms"], 10)
+        self.assertEqual(long["before_api_start_ms"], 3)
+        self.assertEqual(long["longest"][0]["next_kernel"], "s")
+
+    def test_full_scan_by_default(self):
+        full = rank(self.db)
+        self.assertEqual(full["scan_coverage"], dict(families=1, shape_buckets=2, truncated=False))
+        self.assertEqual(len(full["hotspots"]), 2)
+        self.assertTrue(rank(self.db, 1)["scan_coverage"]["truncated"])
 
     def test_missing_ambiguous_and_anchor_only_connections(self):
         links = host_attribution(self.db, [101, 103, 104, 105])

@@ -10,4 +10,6 @@ description: 诊断并消除或掩盖训练 collective 暴露，覆盖 HCCL、Al
 3. 按依赖先找可消除的通信：重复 metadata、checkpoint 重算的整数路由、等形分片下可等价替换的 collectives。保留分片语义、顺序、权重缩放、可微路径和不匹配输入的 fallback。需要掩盖时再评估 bucket/prefetch、非阻塞调用、不同 stream 与 event，核对跨 rank launch 顺序和 HBM 生命周期。HCCL 环境以进程实值为准。
 4. 同时验证前反向、进程组安全、perf、HBM 和全 rank 整网步时；用同窗口复采证明次数、字节或覆盖确实变化。通信曝光变化、单 rank step 与吞吐分别报告。
 
-[Qwen4 32K 的 SP K/V 与 PLE AllToAll 案例](references/qwen4-32k.md)。
+5. 若反向先全归约再只保留本地切片，核实规约类型、各 rank 分片长度与顺序，验证按分片归约后的前向输出、真实梯度和更新。用同拓扑复采核对替代调用，区分并行组消失和同组通信改变。
+
+[历史案例](references/qwen4-32k.md)只供完成独立诊断后的非盲测复核。

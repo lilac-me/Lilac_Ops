@@ -1,11 +1,14 @@
 import argparse
 import json
+import math
 import pathlib
 import sqlite3
 
 parser = argparse.ArgumentParser(description="Verify shape and AI Core PMU for an Ascend FlashAttention backward task.")
 parser.add_argument("db", type=pathlib.Path, help="Native ascend_pytorch_profiler database.")
-db = parser.parse_args().db.resolve()
+parser.add_argument("--any-kernel", action="store_true", help="Check a compute event without assuming attention.")
+args = parser.parse_args()
+db = args.db.resolve()
 with sqlite3.connect(db.as_uri() + "?mode=ro", uri=True) as conn:
     conn.row_factory = sqlite3.Row
     rows = conn.execute("""
@@ -21,19 +24,30 @@ with sqlite3.connect(db.as_uri() + "?mode=ro", uri=True) as conn:
           JOIN STRING_IDS osh ON osh.id=c.outputShapes
           JOIN STRING_IDS odt ON odt.id=c.outputDataTypes
           JOIN STRING_IDS ofm ON ofm.id=c.outputFormats
-         WHERE n.value LIKE '%FlashAttention%Grad%'
+         WHERE (? OR n.value LIKE '%FlashAttention%Grad%')
+           AND t.endNs > t.startNs
+           AND idt.value NOT IN ('', 'N/A') AND odt.value NOT IN ('', 'N/A')
+           AND ifm.value NOT IN ('', 'N/A') AND ofm.value NOT IN ('', 'N/A')
            AND ish.value NOT IN ('', 'N/A')
            AND osh.value NOT IN ('', 'N/A')
-         ORDER BY t.endNs-t.startNs DESC LIMIT 12
-    """).fetchall()
+         ORDER BY t.endNs-t.startNs DESC
+    """, (args.any_kernel,))
     for row in rows:
         stats = dict(conn.execute("""
           SELECT s.value,p.value FROM TASK_PMU_INFO p
           JOIN STRING_IDS s ON s.id=p.name WHERE p.globalTaskId=?
         """, (row["globalTaskId"],)))
-        if all(name in stats and stats[name] is not None
-               for name in ("aic_total_cycles", "aic_mac_ratio", "aic_fixpipe_ratio")):
+        def valid(key):
+            try:
+                return math.isfinite(float(stats.get(key)))
+            except (ValueError, TypeError):
+                return False
+
+        cube = all(valid(k) for k in ("aic_total_cycles", "aic_mac_ratio", "aic_fixpipe_ratio"))
+        vector = all(valid(k) for k in ("aiv_total_cycles", "aiv_vec_ratio", "aiv_mte2_ratio"))
+        if (cube and float(stats["aic_total_cycles"]) > 0 or
+                args.any_kernel and vector and float(stats["aiv_total_cycles"]) > 0):
             print(json.dumps({"kernel": dict(row), "pmu": stats}, indent=2))
             break
     else:
-        raise SystemExit("No FlashAttention Grad task with shape and AI Core PMU counters")
+        raise SystemExit("No matching device task with shape, dtype, format and valid PMU counters")

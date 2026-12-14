@@ -62,7 +62,7 @@ def interval_statistics(records, comm, comm_ends):
     )
 
 
-def rank(db, limit):
+def rank(db, limit=None):
     comm = merge(db.execute("SELECT startNs,endNs FROM OVERLAP_ANALYSIS WHERE type=1"))
     comm_ends = [end for _, end in comm]
     groups = defaultdict(list)
@@ -122,6 +122,8 @@ def rank(db, limit):
     ]
     families.sort(key=lambda row: row["union_ms_without_communication"], reverse=True)
     report = {
+        "scan_coverage": dict(families=len(families), shape_buckets=len(result),
+                              truncated=limit is not None and len(result) > limit),
         "hotspots": result[:limit],
         "matmul": [row for row in result if "matmul" in row["kernel"].lower()][:limit],
         "rope": [row for row in result if any(s in row["kernel"].lower() for s in ("rope", "rotary"))][:limit],
@@ -134,10 +136,14 @@ def rank(db, limit):
     hosts = host_attribution(db, connections)
     for family in report["kernel_families"]:
         name = family["kernel"]
-        family["hosts"] = summarize_hosts((r[3] for r in family_records[name]), hosts)
+        records = family_records[name]
+        family["hosts"] = summarize_hosts(
+            (r[3] for r in records), hosts, records=records,
+            timing=lambda rows: interval_statistics(rows, comm, comm_ends),
+        )
         family["top_shape_buckets"] = family_shapes[name][:3]
         shape_rows.extend(family["top_shape_buckets"])
-    for row in shape_rows:
+    for row in {id(obj): obj for obj in shape_rows}.values():
         row["hosts"] = summarize_hosts((r[3] for r in row_records[id(row)]), hosts)
     return report
 
@@ -145,9 +151,9 @@ def rank(db, limit):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("db", type=Path)
-    parser.add_argument("--limit", type=int, default=20)
+    parser.add_argument("--limit", type=int, default=None)
     args = parser.parse_args()
-    if args.limit < 1:
+    if args.limit is not None and args.limit < 1:
         parser.error("--limit must be positive")
     with sqlite3.connect(args.db.resolve().as_uri() + "?mode=ro", uri=True) as db:
         print(json.dumps(rank(db, args.limit), ensure_ascii=False, indent=2, allow_nan=False))

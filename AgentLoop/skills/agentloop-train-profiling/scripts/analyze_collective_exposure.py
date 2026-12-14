@@ -12,6 +12,14 @@ import sys
 from native_host_attribution import host_attribution, summarize_hosts
 
 
+def gap_bucket(length):
+    if length < 100_000:
+        return "<0.1 ms"
+    if length < 1_000_000:
+        return "0.1–1 ms"
+    return "1–10 ms" if length < 10_000_000 else ">=10 ms"
+
+
 def analyze(db, bin_ms=2000):
     compute = list(db.execute(
         "SELECT startNs, endNs FROM OVERLAP_ANALYSIS WHERE type=0 ORDER BY startNs"
@@ -45,15 +53,18 @@ def analyze(db, bin_ms=2000):
     ))
     for start, end in free_intervals:
         length = end - start
-        label = "<0.1 ms" if length < 100_000 else "0.1–1 ms" if length < 1_000_000 else "1–10 ms" if length < 10_000_000 else ">=10 ms"
+        label = gap_bucket(length)
         gaps[label][0] += 1
         gaps[label][1] += length
+    launches, tails = gap_launch(db, free_intervals)
     hosts = host_attribution(db, (conn for group in connections.values() for conn in group))
     return {
         "steps": [dict(id=i, wall_ms=(end-start)/1e6) for i, start, end in steps],
         "free_buckets": {name: dict(calls=n, ms=ns/1e6) for name, (n, ns) in gaps.items()},
         "free_by_step_position": free_by_step(steps, free_intervals, bin_ms * 1_000_000),
-        "medium_gap_next_launch": medium_gap_launch(db, free_intervals),
+        "medium_gap_next_launch": launches.get("0.1–1 ms", {}),
+        "gap_next_launch": launches,
+        "long_gap_context": tails,
         "collectives": [
             dict(op=op, group=group, ranks=ranks, elements=count, dtype=dtype,
                  calls=n, event_ms=ns/1e6, event_ms_without_compute=exposed/1e6,
@@ -81,39 +92,86 @@ def free_by_step(steps, intervals, bin_ns):
     return result
 
 
-def medium_gap_launch(db, free_intervals):
-    """Classify 0.1–1 ms gaps using next task endpoints and launch timestamps."""
-    endpoints = {end for start, end in free_intervals if 100_000 <= end - start < 1_000_000}
+def gap_launch(db, free_intervals):
+    """Observe the API start of the next device task. This does not prove causality."""
+    endpoints = {end for _, end in free_intervals}
     launches = collections.defaultdict(set)
-    for start, launch in db.execute("""
-        SELECT t.startNs, a.startNs FROM TASK t
+    for start, conn, launch, name in db.execute("""
+        SELECT t.startNs, t.connectionId, a.startNs, n.value FROM TASK t
         LEFT JOIN COMPUTE_TASK_INFO c ON c.globalTaskId=t.globalTaskId
+        LEFT JOIN STRING_IDS n ON n.id=c.name
         LEFT JOIN CANN_API a ON a.connectionId=t.connectionId
         WHERE t.endNs > t.startNs AND
               (c.globalTaskId IS NOT NULL OR t.connectionId IN (SELECT connectionId FROM COMMUNICATION_OP))
     """):
         if start in endpoints:
-            launches[start].add(launch)
+            launches[start].add((conn, launch, name))
+    return classify_gaps(free_intervals, launches), long_gap_context(db, free_intervals, launches)
 
-    totals = collections.defaultdict(lambda: [0, 0])
-    for start, end in free_intervals:
-        size = end - start
-        if not 100_000 <= size < 1_000_000:
+
+def long_gap_context(db, intervals, launches):
+    """Trace the issuing thread during each long gap, separately from the next operator."""
+    tails = []
+    for start, end in intervals:
+        if end - start < 10_000_000:
             continue
-        candidates = launches[end]
-        if len(candidates) != 1 or None in candidates:
+        events = launches.get(end, set())
+        conn = next(iter(events))[0] if len(events) == 1 else None
+        tails.append(dict(start_ns=start, end_ns=end, connection_id=conn))
+    links = host_attribution(db, [x["connection_id"] for x in tails])
+    searches = collections.defaultdict(list)
+    for row in tails:
+        anchor = links.get(row["connection_id"], {"status": "unmatched"})
+        row["next_host"] = anchor
+        if "host_tid" in anchor:
+            searches[anchor["host_tid"]].append(((row["start_ns"] + row["end_ns"]) // 2, row))
+    if not searches:
+        return tails
+    points = {tid: [p for p, _ in rows] for tid, rows in searches.items()}
+    for tid, start, end, name in db.execute("""
+        SELECT p.globalTid, CAST(p.startNs AS INTEGER), CAST(p.endNs AS INTEGER), n.value
+        FROM PYTORCH_API p JOIN STRING_IDS n ON n.id=p.name
+    """):
+        if tid not in searches or not name or name.startswith("ProfilerStep#") or start is None or end is None:
+            continue
+        lo = bisect.bisect_left(points[tid], start)
+        hi = bisect.bisect_left(points[tid], end)
+        for _, row in searches[tid][lo:hi]:
+            overlap = min(row["end_ns"], end) - max(row["start_ns"], start)
+            row.setdefault("midpoint_spans", []).append(dict(name=name, overlap_ms=overlap/1e6,
+                                                              start_ns=start, end_ns=end))
+    for row in tails:
+        row.get("midpoint_spans", []).sort(key=lambda s: s["end_ns"] - s["start_ns"])
+    return tails
+
+
+def classify_gaps(intervals, launches):
+    report = {}
+    for start, end in intervals:
+        size = end - start
+        candidates = launches.get(end, set())
+        conn, launch, name = next(iter(candidates)) if len(candidates) == 1 else (None, None, None)
+        if launch is None or conn is None:
             label = "unmatched_or_ambiguous"
+        elif launch < start:
+            label = "before_gap"
+        elif launch < end:
+            label = "inside_gap"
         else:
-            launch = next(iter(candidates))
-            if launch < start:
-                label = "before_gap"
-            elif launch < end:
-                label = "inside_gap"
-            else:
-                label = "at_or_after_gap_end"
-        totals[label][0] += 1
-        totals[label][1] += size
-    return {key: dict(calls=n, ms=ns/1e6) for key, (n, ns) in totals.items()}
+            label = "at_or_after_gap_end"
+        bucket = report.setdefault(gap_bucket(size), {})
+        row = bucket.setdefault(label, dict(calls=0, ms=0, before_api_start_ms=0, longest=[]))
+        row["calls"] += 1
+        row["ms"] += size / 1e6
+        if label == "inside_gap":
+            row["before_api_start_ms"] += (launch - start) / 1e6
+        longest = row["longest"]
+        if len(longest) < 5 or size > longest[-1]["duration_ns"]:
+            longest.append(dict(start_ns=start, duration_ns=size, connection_id=conn,
+                                api_start_ns=launch, next_kernel=name))
+            longest.sort(key=lambda x: -x["duration_ns"])
+            del longest[5:]
+    return report
 
 
 def main():
@@ -121,11 +179,11 @@ def main():
     parser.add_argument("db", type=pathlib.Path)
     parser.add_argument("--bin-ms", type=int, default=2000)
     parser.add_argument("--scan-kernels", action="store_true", help="Include ranked shape buckets and kernel families.")
-    parser.add_argument("--limit", type=int, default=20, help="Kernel ranks per view when --scan-kernels is used.")
+    parser.add_argument("--limit", type=int, default=None, help="Kernel ranks per view when --scan-kernels is used.")
     args = parser.parse_args()
     if args.bin_ms <= 0:
         parser.error("--bin-ms must be positive")
-    if args.limit < 1:
+    if args.limit is not None and args.limit < 1:
         parser.error("--limit must be positive")
     with sqlite3.connect(args.db.resolve().as_uri() + "?mode=ro", uri=True) as db:
         report = analyze(db, args.bin_ms)

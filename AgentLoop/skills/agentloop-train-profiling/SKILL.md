@@ -12,3 +12,5 @@ description: 采集和验收训练 profiling，量化 Computing、通信覆盖�
 5. 交付一份可比较的基线及候选证据。每条候选写 rank/step、时间区间、Host/设备事件和源码位置，区分已证实原因与待补证据。优化后用相同口径重采，再交给对应领域。
 
 [采集与命令参考](references/native-profile.md)。
+
+[历史案例](references/qwen4-32k.md)只供非盲测复核。

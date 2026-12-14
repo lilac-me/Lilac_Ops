@@ -6,8 +6,12 @@ description: 定位和减少训练时间线 Free、Host 下发间隙、设备队
 # 训练 Free 与下发
 
 1. 用 [定量分析](../agentloop-train-profiling/SKILL.md) 的同一完整 step，按 step 位置和间隙时长分桶。可用 <0.1、0.1–1、1–10、≥10 ms，优先看累计贡献大的桶；同时按 microbatch 切换、反向收尾、optimizer、pipeline phase 对齐。
-2. 从下一条设备任务沿 `TASK.connectionId → CANN_API` 和 Host 父事件定位 launch。间隙内才提交时追 CPU 准备、同步、线程调度和小算子序列；提前提交时追任务队列、stream/event 依赖和上游等待。相邻事件只提供线索。涉及某 rank 或 collective 时联动 [通信技能](../agentloop-train-communication/SKILL.md)。
+2. 按 `gap_next_launch` 对齐所有时长桶。API 在间隙内开始时，`before_api_start_ms` 只统计间隙开始到 API 起点的部分。其余时间不能自动算作 Host 瓶颈。沿 `longest` 保留的连接 ID 核查长尾，缺失或多义关联单列。
+   查看 `long_gap_context` 中 ≥10 ms 间隙结束后任务的 `next_host`，以及同一发起线程在间隙中点的 `midpoint_spans`。检查各 span 与空档的交集，嵌套事件不能相加。先发生的分配、填充、同步或 checkpoint 逻辑都可能比随后下发的算子更值得排查。关联只能定位线索，须结合跨 rank 对照与消融。不要通过关闭确定性或跳过未初始化内存保护来掩盖问题。
+   从下一条设备任务沿 `TASK.connectionId → CANN_API` 和 Host 父事件定位 launch。间隙内才提交时追 CPU 准备、同步、线程调度和小算子序列；提前提交时追任务队列、stream/event 依赖和上游等待。相邻事件只提供线索。涉及某 rank 或 collective 时联动 [通信技能](../agentloop-train-communication/SKILL.md)。
 3. 针对根因验证任务队列、调度、同步删除、多流或合法融合候选。环境开关需在实际训练进程核实；单看启动 shell 不足以确认。Fusion 优化交 [计算技能](../agentloop-train-compute/SKILL.md) 核对数据依赖。
 4. 复采对照 Free 分桶、Computing、裸露通信和 HBM，同时测无 profiler 的整网步时。记录 Free 是否转移至另一个 stage/rank，以及步时变化能否复现。
 
-[Qwen4 32K 的设备空档和任务队列案例](references/qwen4-32k.md)。
+5. 计算缩短后再查 Free 增量。用总入口 comparison 的 delta_ms 对照计算、裸通信、Free 变化。间隙增大时追下一条任务的提交时刻和依赖，不能把节省的计算时间全部算作步时收益。
+
+[历史案例](references/qwen4-32k.md)只供完成独立诊断后的非盲测复核。

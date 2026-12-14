@@ -69,6 +69,7 @@ def host_attribution(db, connections):
                 "status": "linked" if semantic else "anchor_only",
                 "anchor": anchor_name,
                 "anchor_start_ns": start,
+                "host_tid": tid,
                 "host_operator": operator[2] if operator else None,
                 "host_parent": parent,
                 "host_chain": chain,
@@ -76,17 +77,21 @@ def host_attribution(db, connections):
     return results
 
 
-def summarize_hosts(connections, attribution):
+def summarize_hosts(connections, attribution, *, records=None, timing=None):
     """Count per-device-event links, preserving sample IDs and parent chains."""
     statuses = Counter()
     groups = {}
-    for conn in connections:
+    buckets = defaultdict(list)
+    for i, conn in enumerate(connections):
         evidence = attribution.get(conn, {"status": "unmatched"})
         status = evidence["status"]
         statuses[status] += 1
         if status != "linked":
             continue
-        key = evidence["host_operator"], evidence["host_parent"]
+        chain = tuple(evidence["host_chain"])
+        key = evidence["host_operator"], evidence["host_parent"], chain
+        if records is not None:
+            buckets[key].append(records[i])
         if key not in groups:
             groups[key] = {
                 "host_operator": key[0],
@@ -96,6 +101,10 @@ def summarize_hosts(connections, attribution):
                 "sample_host_chain": evidence["host_chain"],
             }
         groups[key]["calls"] += 1
+    for key, rows in buckets.items():
+        groups[key].update(timing(rows))
+        groups[key]["backward_context"] = any(
+            "backward" in name.lower() or "autograd::engine::" in name for name in key[2])
     return {
         "statuses": dict(sorted(statuses.items())),
         "groups": sorted(groups.values(), key=lambda row: (-row["calls"], row["host_operator"], row["host_parent"] or "")),

@@ -10,4 +10,6 @@ description: 诊断和调整训练 DP、TP、PP、SP、EP、FSDP 及额外并行
 3. 为候选列出计算形态、驻留显存、通信原语/消息尺寸、跨节点流量和 load skew 的变化。关闭 SP 时优先检查长序列激活、attention、loss 语义和 DP 变化；调整 EP 时先核对本地专家数、真实 rows 分布和 token dispatch/回收。
 4. 单独对照拓扑以建立归因，再把兼容的算子、显存、队列和通信方案放入组合验证。报告有效配置和实跑窗口，并用 [显存技能](../agentloop-train-memory/SKILL.md) 检查最紧张的卡，使用 [通信技能](../agentloop-train-communication/SKILL.md) 核对新的暴露通信。
 
-[Qwen4 32K 的关 SP 与 EP 判读案例](references/qwen4-32k.md)。
+5. 若拓扑切换后第一个 loss 对齐、后续开始发散，先比较第一次更新前的梯度张量、归约分母、分片边界与更新后权重。同配置 A/A 在界内不能替代跨拓扑精度检查。
+
+[历史案例](references/qwen4-32k.md)只供完成独立诊断后的非盲测复核。

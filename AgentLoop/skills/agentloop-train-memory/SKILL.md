@@ -10,4 +10,6 @@ description: 诊断训练 HBM 容量、allocator、activation/optimizer swap、�
 3. 对 activation swap 核对实际 checkpoint 层选择、边界 shape/dtype、D2H/H2D 和是否重叠。显存余量允许时，按实际每层驻留量逐步减少 swap；有压力时对照重计算、预取、activation residency 或状态 offload。按 PCIe DMA 区间并集估算传输覆盖，再结合 Host call 和 stream 归因。
 4. 对照同工作量的步时、最大 HBM、长稳态或代表性长度的 OOM、CPU 带宽以及精度。以用户容量或吞吐目标判定，而非只看 reserved 下降。跨拓扑变化交回 [并行技能](../agentloop-train-parallel/SKILL.md)。
 
-[Qwen4 32K 的 activation swap 对照](references/qwen4-32k.md)。
+5. 发现反向上下文重复执行前向时，先测保存或复用局部结果。复采核对重复次数下降、真正反向次数不变、显存峰值和等待变化。随机层要核查 RNG 恢复与重放范围。
+
+[历史案例](references/qwen4-32k.md)只供完成独立诊断后的非盲测复核。

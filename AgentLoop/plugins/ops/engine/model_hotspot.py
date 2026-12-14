@@ -194,9 +194,9 @@ def report(run, state):
     if opportunities:
         lines += ["", "## 优化机会（未验证，不等于实际收益）", "", "| 路径 | 算子/序列 | Kernel 耗时占比 |", "| --- | --- | ---: |"]
         for item in opportunities.get("matmul_mfu", []):
-            lines.append(f"| MatMul MFU | {item[\'name\']} | {item[\'mean_op_ratio\']:.2%} |")
+            lines.append(f"| MatMul MFU | {item['name']} | {item['mean_op_ratio']:.2%} |")
         for item in opportunities.get("vector_fusion", []):
-            lines.append(f"| Vector Fusion（待数据流确认） | {\' → \'.join(item[\'names\'])} | {item[\'mean_op_ratio\']:.2%} |")
+            lines.append(f"| Vector Fusion（待数据流确认） | {' → '.join(item['names'])} | {item['mean_op_ratio']:.2%} |")
         if not opportunities.get("fusion_scan_complete"):
             lines.append("时间线字段不完整，未推断 Vector 邻接关系。")
     if state.get("operator_routes"):
@@ -237,7 +237,7 @@ def prepare(config_path, out):
         if "training" in cfg:
             write(run / "profile_contract.json", check_profile(profile))
         analyzer_config = run / "analyzer_config.json"
-        write(analyzer_config, cfg.get("analyzer", {"bottleneck_threshold": 0.03}))
+        write(analyzer_config, {"bottleneck_threshold": 0.0, **cfg.get("analyzer", {})})
         subprocess.run([sys.executable, str(ANALYZER), str(profile), "-o", str(run / "analysis"),
                         "--config", str(analyzer_config)], check=True, stdout=subprocess.DEVNULL)
         candidate_path = run / "analysis/candidates.json"

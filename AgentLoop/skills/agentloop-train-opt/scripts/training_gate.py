@@ -1,0 +1,191 @@
+"""Fail closed on unpaired work, unstable controls, accuracy drift or missing evidence."""
+import argparse
+import json
+import math
+import statistics
+from pathlib import Path
+
+
+def require(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+
+def number(x, minimum=0):
+    require(type(x) in (int, float) and math.isfinite(x) and x >= minimum, f"invalid metric {x}")
+    return x
+
+
+def check_policy(policy):
+    for key in ("steps", "world_size", "warmup", "end", "pairs"):
+        require(type(policy[key]) is int, f"invalid {key}")
+    require(0 <= policy["warmup"] < policy["end"] <= policy["steps"], "timing window")
+    require(policy["pairs"] >= 3 and policy["world_size"] > 0, "invalid pair or rank count")
+    for k in ("loss", "grad_norm"):
+        atol, rtol = policy[k]
+        number(atol)
+        number(rtol)
+    require(type(policy.get("require_determinism", True)) is bool, "invalid determinism flag")
+    require(0 < number(policy["min_gain"]) < 1, "invalid min_gain")
+    require(number(policy["hbm_limit_mib"]) > 0, "invalid HBM limit")
+    number(policy["reserved_delta"])
+    if "target_step_ms" in policy:
+        require(number(policy["target_step_ms"]) > 0, "invalid target")
+
+
+def steps(run, policy):
+    rows = run["samples"]
+    require(all(type(s["step"]) is int for s in rows) and
+            [s["step"] for s in rows] == list(range(1, policy["steps"] + 1)), "missing/duplicate step")
+    for s in rows:
+        for k in ("loss", "grad_norm"):
+            number(s[k])
+    return rows
+
+
+def drift(a, b, policy):
+    """Also usable for rejection-only audits where old evidence is incomplete."""
+    pairs = list(zip(steps(a, policy), steps(b, policy)))
+    report = {}
+    for k in ("loss", "grad_norm"):
+        atol, rtol = map(number, policy[k])
+        idx = int(k == "grad_norm")
+        errors = []
+        for x, y in pairs:
+            values = [(x[k], y[k])]
+            if "rank_range" in x and "rank_range" in y:
+                values.extend(zip(x["rank_range"][idx], y["rank_range"][idx]))
+            for ref, observed in values:
+                delta = abs(number(ref) - number(observed))
+                bound = atol + rtol * abs(ref)
+                errors.append(dict(step=x["step"], absolute=delta, bound=bound,
+                                   reference=ref, observed=observed))
+        bad = [e for e in errors if e["absolute"] > e["bound"]]
+        report[k] = dict(first_failure=bad[0] if bad else None,
+                         failed_steps=sorted({e["step"] for e in bad}),
+                         worst=max(errors, key=lambda e: e["absolute"] - e["bound"]))
+    return report
+
+
+def check_run(run, policy):
+    rows = steps(run, policy)
+    n, start, end = (policy[k] for k in ("steps", "warmup", "end"))
+    require(0 <= start < end <= n and run["profiling_enabled"] is False, "timing window")
+    require((run["completed_steps"], run["warmup_steps"], run["measurement_end_step"],
+             run["measured_steps"], run["world_size"]) ==
+            (n, start, end, end - start, policy["world_size"]), "workload dimensions")
+    require(type(run["deterministic"]) is bool and run["identity"] and run["run_tag"]
+            and run["runtime_env"] and (run.get("mesh") or number(run["mesh_sp"]) > 0),
+            "missing run identity or effective config")
+    if policy.get("require_determinism", True):
+        require(run["deterministic"], "determinism required by policy")
+    for row in rows:
+        require(row["batch"] and len(row["tokens"]) == 2 and
+                all(type(x) is int and x > 0 for x in row["tokens"]) and
+                row["tokens"][0] >= row["tokens"][1], "step workload")
+        require(len(row["rank_range"]) == 3, "rank metrics missing")
+        for k, (lo, hi) in zip(("loss", "grad_norm", "lr"), row["rank_range"]):
+            require(number(lo) <= number(row[k]) <= number(hi), "inconsistent rank ranges")
+        require(row["rank_range"][2][0] == row["rank_range"][2][1], "rank LR mismatch")
+    for j, k in enumerate(("global_physical_input_tokens_including_padding", "global_supervised_tokens")):
+        require(sum(s["tokens"][j] for s in rows[start:end]) == run[k], k)
+    ms = number(run["mean_complete_step_ms"])
+    require(ms > 0 and math.isclose(ms * (end - start), number(run["max_rank_window_seconds"]) * 1000,
+                                     rel_tol=1e-6), "invalid completion time")
+    require(number(run["max_peak_reserved_bytes"]) > 0, "allocator data")
+    require(0 < number(run["hbm_max_mib"]), "missing HBM samples")
+    return run["identity"], run["deterministic"], [(s["batch"], s["tokens"], s["lr"]) for s in rows]
+
+
+def config(run):
+    return run.get("mesh", run.get("mesh_sp")), run["runtime_env"]
+
+
+def evaluate(policy, controls, candidates, evidence, original=None):
+    check_policy(policy)
+    floor = policy["min_gain"]
+    require(len(controls) >= 2 and len(candidates) <= len(controls), "need A/A first or missing pair")
+    runs = controls + candidates
+    require(len({r["run_tag"] for r in runs}) == len(runs), "duplicate run")
+    identity = check_run(controls[0], policy)
+    for r in runs[1:]:
+        require(check_run(r, policy) == identity, "different checkpoint, batch, token counts or LR")
+    for group in (controls, candidates):
+        require(all(config(r) == config(group[0]) for r in group), "config changed across repeats")
+    if original is None:
+        original = controls[0]
+    require(check_run(original, policy) == identity, "original baseline workload mismatch")
+    aa = [drift(controls[0], r, policy) for r in controls[1:]]
+    ab = [drift(a, b, policy) for a, b in zip(controls, candidates)]
+    anchor_controls = [drift(original, a, policy) for a in controls]
+    anchor_candidates = [drift(original, b, policy) for b in candidates]
+    result = dict(aa=aa, ab=ab, original=original["run_tag"], original_controls=anchor_controls,
+                  original_candidates=anchor_candidates, accepted=False)
+    if any(r["hbm_max_mib"] > number(policy["hbm_limit_mib"]) for r in runs + [original]):
+        return dict(result, status="MEMORY_FAILED")
+    if any(r["run_tag"] == original["run_tag"] and r != original for r in runs):
+        raise ValueError("original tag reused for different evidence")
+    for reports, status in ((aa, "BASELINE_UNSTABLE"),
+                            (anchor_controls, "REFERENCE_DRIFT"),
+                            (ab + anchor_candidates, "ACCURACY_FAILED")):
+        if any(v["failed_steps"] for report in reports for v in report.values()):
+            return dict(result, status=status)
+    if any(a["max_peak_reserved_bytes"] - original["max_peak_reserved_bytes"] > policy["reserved_delta"]
+           for a in controls):
+        return dict(result, status="MEMORY_FAILED")
+    if not candidates:
+        return dict(result, status="CONTROL_READY")
+    require(config(controls[0]) != config(candidates[0]), "no effective config change")
+    for a, b in zip(controls, candidates):
+        if b["max_peak_reserved_bytes"] - min(a["max_peak_reserved_bytes"], original["max_peak_reserved_bytes"]) > number(policy["reserved_delta"]):
+            return dict(result, status="MEMORY_FAILED")
+    times = [a["mean_complete_step_ms"] for a in controls]
+    trial = [b["mean_complete_step_ms"] for b in candidates]
+    noise = (max(times) - min(times)) / statistics.median(times)
+    gains = [1 - b/a for a, b in zip(times, trial)]
+    result.update(noise=noise, pair_step_reductions=gains, threshold=max(noise, floor))
+    if "target_step_ms" in policy:
+        target = policy["target_step_ms"]
+        result.update(target_step_ms=target, slowest_candidate_ms=max(trial),
+                      target_met=max(trial) < target)
+        if not result["target_met"]:
+            return dict(result, status="TARGET_MISSED")
+    if len(ab) < policy["pairs"] or len(ab) != len(controls):
+        return dict(result, status="SCREEN_ONLY")
+    if (evidence.get("runs") != [r["run_tag"] for r in runs]
+            or not all(evidence.get(k) is True for k in
+                       ("dispatch_verified", "local_checks", "profile_rescan", "resources_verified"))):
+        return dict(result, status="NOT_VERIFIED")
+    passed = min(gains) >= floor and min(gains) > noise
+    return dict(result, status="BOUNDED_GAIN" if passed else "NO_E2E_GAIN", accepted=passed,
+                throughput_gain=sum(times)/sum(trial)-1,
+                median_window_step_ms=[statistics.median(group) for group in (times, trial)])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("manifest", type=Path)
+    parser.add_argument("--audit-only", action="store_true", help="reject drift even with incomplete old evidence")
+    args = parser.parse_args()
+    path = args.manifest
+    try:
+        m = json.loads(path.read_text())
+        def read(key):
+            return [json.loads((path.parent / p).read_text()) for p in m[key]]
+        controls, candidates = read("controls"), read("candidates")
+        if args.audit_only:
+            require(len(controls) == len(candidates) == 1, "audit needs exactly one pair")
+            audit = drift(controls[0], candidates[0], m["policy"])
+            failed = any(v["failed_steps"] for v in audit.values())
+            out = dict(status="ACCURACY_FAILED" if failed else "NOT_VERIFIED", accepted=False, audit=audit)
+        else:
+            original = json.loads((path.parent / m["original"]).read_text()) if "original" in m else None
+            out = evaluate(m["policy"], controls, candidates, m.get("evidence", {}), original)
+    except (ValueError, KeyError, TypeError, OSError, IndexError, OverflowError, AttributeError) as exc:
+        out = dict(status="NOT_VERIFIED", accepted=False, error=str(exc))
+    print(json.dumps(out, indent=2, allow_nan=False))
+    return 0 if out["accepted"] else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
