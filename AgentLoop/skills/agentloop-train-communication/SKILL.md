@@ -24,6 +24,12 @@ python3 scripts/align_collectives.py --op hcom_reduceScatter --group group_name_
 - 读原生 Transit、Wait、Synchronization。若开始时间渐分散、完成时间收敛且早到者等待增加，沿慢侧上游追查计算、数据分配、重算、Host 和依赖。用 Notify_Wait 的对端及传输阶段交叉验证，环上等待可能由其它 rank 传播。多流等待可能重叠。按同两次 collective 的开始时间截取每个 rank 的本地区间，用 OVERLAP_ANALYSIS 的计算、未掩盖通信、Free 解释节奏差，再沿 Host 链查同形算子。把传播到样本外的等待对端加入复采。
 - 若同尺寸 Transit 增长，检查实际算法、链路、重试、并发争用和带宽。若下发异常，分开检查 Host launch、调度任务和前序 event。干预时只改有证据支持的变量，不靠延迟快 rank 来缩短计时。
 
+### 区分慢通信和上游晚到
+
+同时看多次同组通信时，可用一条已核实的全组同步通信结束点作共同参考，各 rank 仅做本地相对差。分别记录最早与最晚开始、结束离散度和等待。若抽样卡都在等，补齐全组，查晚到卡上一次通信结束到本次开始的计算、Free 和 Host 父调用。跨步核对内存重试与物理页申请、慢分片及更新尾部。分配重试分散在不同 rank 时，单卡 profile 可能只看到同步等待。变长 AllToAllV 的本地元素数可因分片不同而不同，跨配置须在相同 rank 逐条核对，不能当等量消息强配。
+
+复采同时核实慢卡上游空档、全组到达差和通信绝对时长。若等待转移到下一次原语，继续检查中间的本地工作量与并发。
+
 ## 修复与复验
 
 1. 按依赖先找可消除的通信：重复 metadata、checkpoint 重算的整数路由、等形分片下可等价替换的 collectives。保留分片语义、顺序、权重缩放、可微路径和不匹配输入的 fallback。需要掩盖时再评估 bucket/prefetch、非阻塞调用、不同 stream 与 event，核对跨 rank launch 顺序和 HBM 生命周期。HCCL 环境以进程实值为准。
