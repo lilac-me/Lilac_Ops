@@ -75,7 +75,8 @@ def check_run(run, policy):
              run["measured_steps"], run["world_size"]) ==
             (n, start, end, end - start, policy["world_size"]), "workload dimensions")
     require(type(run["deterministic"]) is bool and run["identity"] and run["run_tag"]
-            and run["runtime_env"] and (run.get("mesh") or number(run["mesh_sp"]) > 0),
+            and isinstance(run["runtime_env"], dict) and run["runtime_env"]
+            and (run.get("mesh") or number(run["mesh_sp"]) > 0),
             "missing run identity or effective config")
     if policy.get("require_determinism", True):
         require(run["deterministic"], "determinism required by policy")
@@ -121,6 +122,19 @@ def evaluate(policy, controls, candidates, evidence, original=None):
     anchor_candidates = [drift(original, b, policy) for b in candidates]
     result = dict(aa=aa, ab=ab, original=original["run_tag"], original_controls=anchor_controls,
                   original_candidates=anchor_candidates, accepted=False)
+    if candidates:
+        base_mesh, base_env = config(controls[0])
+        trial_mesh, trial_env = config(candidates[0])
+        changed = sorted(k for k in set(base_env) | set(trial_env)
+                         if k not in base_env or k not in trial_env or base_env[k] != trial_env[k])
+        contrast = dict(mesh_changed=base_mesh != trial_mesh, changed_settings=changed,
+                        control_mesh=base_mesh, candidate_mesh=trial_mesh,
+                        max_reserved_delta_bytes=max(b["max_peak_reserved_bytes"] -
+                            min(a["max_peak_reserved_bytes"], original["max_peak_reserved_bytes"])
+                            for a, b in zip(controls, candidates)))
+        if contrast["mesh_changed"]:
+            contrast["check"] = ("REPLAY_MESH_ONLY" if changed else "COMPARE_FIRST_UPDATE")
+        result["contrast"] = contrast
     if any(r["hbm_max_mib"] > number(policy["hbm_limit_mib"]) for r in runs + [original]):
         return dict(result, status="MEMORY_FAILED")
     if any(r["run_tag"] == original["run_tag"] and r != original for r in runs):
@@ -136,9 +150,8 @@ def evaluate(policy, controls, candidates, evidence, original=None):
     if not candidates:
         return dict(result, status="CONTROL_READY")
     require(config(controls[0]) != config(candidates[0]), "no effective config change")
-    for a, b in zip(controls, candidates):
-        if b["max_peak_reserved_bytes"] - min(a["max_peak_reserved_bytes"], original["max_peak_reserved_bytes"]) > number(policy["reserved_delta"]):
-            return dict(result, status="MEMORY_FAILED")
+    if result["contrast"]["max_reserved_delta_bytes"] > policy["reserved_delta"]:
+        return dict(result, status="MEMORY_FAILED")
     times = [a["mean_complete_step_ms"] for a in controls]
     trial = [b["mean_complete_step_ms"] for b in candidates]
     noise = (max(times) - min(times)) / statistics.median(times)

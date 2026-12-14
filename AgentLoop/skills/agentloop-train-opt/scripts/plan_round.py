@@ -110,7 +110,11 @@ def plan(scan, ledger):
         action = "STOP_WITH_PENDING"
     elif state == "BOUNDED_GAIN" and ledger.get("rescan_complete") is True and not pending:
         action = "NEXT_ROUND" if ledger.get("remaining") is not False else "DONE"
-    return dict(domains=domains, action=action, pending=pending, decisions=decisions,
+    contrast = ledger.get("contrast")
+    if (state == "ACCURACY_FAILED" and contrast and contrast.get("mesh_changed")
+            and not ledger.get("budget_exhausted")):
+        action = contrast["check"]
+    return dict(domains=domains, action=action, pending=pending, decisions=decisions, contrast=contrast,
                 worklist=dispatch(domains))
 
 

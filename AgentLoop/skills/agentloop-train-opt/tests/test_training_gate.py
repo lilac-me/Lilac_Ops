@@ -90,6 +90,19 @@ class GateTest(unittest.TestCase):
         self.b[0]["hbm_max_mib"] = 61
         self.assertEqual(self.gate()["status"], "MEMORY_FAILED")
 
+    def test_failed_mesh_bundle_gets_a_control(self):
+        for run in self.b:
+            run["mesh_sp"] = 1
+            run["max_peak_reserved_bytes"] += 15
+            run["samples"][1]["rank_range"][1][1] = .1
+        gate = self.gate()
+        self.assertEqual(gate["status"], "ACCURACY_FAILED")
+        self.assertEqual(gate["contrast"]["check"], "REPLAY_MESH_ONLY")
+        self.assertEqual(gate["contrast"]["max_reserved_delta_bytes"], 15)
+        for run in self.b:
+            run["runtime_env"] = dict(self.a[0]["runtime_env"])
+        self.assertEqual(self.gate()["contrast"]["check"], "COMPARE_FIRST_UPDATE")
+
     def test_round_keeps_unknown_hotspots(self):
         scan = dict(native_step_trace_time_us=[{"Stage": 10000, "Free": 1000, "Computing": 7000,
                     "Communication(Not Overlapped)": 2000, "Communication": 3000}],
