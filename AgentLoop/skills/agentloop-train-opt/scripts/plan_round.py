@@ -43,8 +43,17 @@ def dispatch(domains):
         add("compute", kind, family["outside_comm_ms"], f"compute[{i}]",
             "verify dispatch, source language, dependency chain and attainable speed")
     for i, collective in enumerate(domains["communication"]):
+        source = f"communication[{i}]"
+        if collective.get("event_ms") is not None:
+            add("communication", "collective_absolute", collective["event_ms"], source,
+                "check per-call tails, ordered layer drift, transit, peer wait and actual dispatch",
+                **{k: collective.get(k) for k in ("calls", "p50_ms", "p95_ms", "max_ms",
+                                                    "tail_minus_head_ms", "timing_matches", "scheduler_matches")})
+        else:
+            items.append(dict(skill="agentloop-train-profiling", kind="missing_collective_time",
+                              observed_ms=0, source=source, check="rescan absolute communication times"))
         add("communication", "collective", collective["event_ms_without_compute"],
-            f"communication[{i}]", "map process group, producer and waiting peers")
+            source, "map process group, producer and waiting peers")
     if domains["parallel"]["groups"]:
         add("parallel", "mesh", domains["profiling"]["exposed_ms"], "parallel.groups",
             "compare legal layouts with equal global workload and scaling")
@@ -73,6 +82,13 @@ def check_window(scan, row):
     for key in ("Computing", "Communication", "Communication(Not Overlapped)", "Free"):
         if not math.isclose(float(row[key]), native["totals_us"][key], rel_tol=0, abs_tol=1):
             raise ValueError(f"different DB and CSV windows for {key}")
+
+
+def communication_order(rows):
+    """Indexes into domains.communication. Never fold missing times into zero."""
+    return {k: sorted((i for i, r in enumerate(rows) if r.get(k) is not None),
+                      key=lambda i: -rows[i][k])
+            for k in ("event_ms", "event_ms_without_compute", "p95_ms", "max_ms", "tail_minus_head_ms")}
 
 
 def plan(scan, ledger):
@@ -143,7 +159,7 @@ def plan(scan, ledger):
             and not ledger.get("budget_exhausted")):
         action = contrast["check"]
     return dict(domains=domains, action=action, pending=pending, decisions=decisions, contrast=contrast,
-                worklist=dispatch(domains))
+                communication_order=communication_order(comms), worklist=dispatch(domains))
 
 
 def collective_changes(before, after):
@@ -155,22 +171,36 @@ def collective_changes(before, after):
             if any(row.get(k) is None for k in fields):
                 return None
             hosts = row.get("hosts") or {}
-            key = tuple(row[k] for k in fields[:-1])
+            key = tuple(row[k] for k in fields[:-1]) + (row.get("algorithm"),)
             if key in result:
                 raise ValueError("duplicate collective bucket")
             result[key] = dict(calls=row["calls"], linked=hosts.get("statuses", {}).get("linked", 0),
                                chains=[dict(chain=g["sample_host_chain"], calls=g["calls"])
                                        for g in hosts.get("groups", [])],
-                               exposed_ms=row["event_ms_without_compute"])
+                               exposed_ms=row["event_ms_without_compute"],
+                               **{k: row.get(k) for k in ("event_ms", "p50_ms", "p95_ms", "max_ms",
+                                                         "transit_ms", "wait_ms", "sync_ms", "timing_matches",
+                                                         "scheduler_matches", "scheduler_kernels", "dispatch_paths")})
         return result
     a, b = index(before), index(after)
     if a is None or b is None:
         return dict(complete=False, buckets=[])
     buckets = []
     for key in sorted(set(a) | set(b), key=str):
-        op, group, ranks, count, dtype = key
+        op, group, ranks, count, dtype, algorithm = key
+        old, new = a.get(key), b.get(key)
+        delta = {}
+        if old and new:
+            for k in ("calls", "event_ms", "exposed_ms", "p50_ms", "p95_ms", "max_ms",
+                      "transit_ms", "wait_ms", "sync_ms"):
+                if old[k] is not None and new[k] is not None:
+                    delta[k] = new[k] - old[k]
+        grew = [k for k in ("event_ms", "p50_ms", "p95_ms", "max_ms") if delta.get(k, 0) > 0]
         buckets.append(dict(op=op, group=group, ranks=ranks, elements=count, dtype=dtype,
-                            before=a.get(key), after=b.get(key)))
+                            algorithm=algorithm, before=old, after=new, delta=delta, absolute_grew=grew,
+                            review=bool(grew or not old or not new or "event_ms" not in delta
+                                        or delta.get("exposed_ms", 0) > 0 or delta.get("calls", 0)
+                                        or old["dispatch_paths"] != new["dispatch_paths"])))
     return dict(complete=True, buckets=buckets)
 
 
@@ -238,7 +268,7 @@ def compare(before, after):
     rows.sort(key=lambda r: -abs(r["delta_outside_comm_ms"]))
     return dict(delta_ms=delta, families=rows,
                 collectives=collective_changes(a["communication"], b["communication"]),
-                grew=[k for k in ("compute_ms", "exposed_ms", "free_ms") if delta[k] > 0],
+                grew=[k for k in ("compute_ms", "comm_ms", "exposed_ms", "free_ms") if delta[k] > 0],
                 coverage_known=complete, matched_window=matched_window)
 
 

@@ -119,6 +119,22 @@ class GateTest(unittest.TestCase):
         self.assertEqual(by_size[4]["after"]["calls"], 5)
         self.assertFalse(collective_changes([{}], [])["complete"])
 
+    def test_hidden_collective_stays_in_review(self):
+        b = dict(op="rs", group="world", ranks=4, elements=10, dtype="fp32", algorithm="ring",
+                 calls=2, event_ms=100, event_ms_without_compute=20, p95_ms=60, max_ms=60)
+        a = dict(b, event_ms=130, event_ms_without_compute=0, p95_ms=90, max_ms=90)
+        row, = collective_changes([b], [a])["buckets"]
+        self.assertTrue(row["review"])
+        self.assertEqual(row["delta"]["exposed_ms"], -20)
+        self.assertEqual(row["absolute_grew"], ["event_ms", "p95_ms", "max_ms"])
+        self.assertEqual(len(collective_changes([b], [dict(a, algorithm="tree")])["buckets"]), 2)
+        scan = dict(native_step_trace_time_us=[{"Stage": 200000, "Free": 0, "Computing": 200000,
+                    "Communication(Not Overlapped)": 0, "Communication": 130000}],
+                    collectives=[a], free_buckets={}, medium_gap_next_launch={}, kernel_families=[])
+        work = plan(scan, {})["worklist"]
+        self.assertEqual([(item["kind"], item["observed_ms"]) for item in work],
+                         [("collective_absolute", 130)])
+
     def test_failed_mesh_bundle_gets_a_control(self):
         for run in self.b:
             run["mesh_sp"] = 1

@@ -19,7 +19,7 @@ python3 scripts/run_loop.py "$work" --policy "$policy" --budget "$starts"
 ## 四种动作
 
 1. **measure** 以 config 为完整候选覆盖集，空对象为起始基线。每次从固定初态冷启动，禁用上次候选残留；运行无 profiler 窗口，按 [指标契约](closed-loop.md) 返回 `{"run": ...}`。capture 为真还要独立采一个完整 step，按 profiling skill 归档并校验哈希、检查形状/PMU 并运行 `--scan-kernels`，把原生扫描对象填到 scan、核验结果填到 archive_verified。保留文件索引和哈希。若有已测历史最优，优先重建该版本。无法复现先查版本、工作量、硬件、精度和环境差异。
-2. **propose** 读取 queue 下时间分解、按暴露时间排序的 family 与 Host、collective、间隙、mesh 及显存余量，结合原生 trace 和源码诊断。分别执行对应领域 skill。决策覆盖全部六个领域，包括无信号的项。先解决容量、工作量和精度阻塞，再按关键路径和可行性组织实验。不要把重叠的候选时间相加。实现新算子先走计算 skill，未通过局部门禁的单元不能入组。对已有实现也要验证实际 dispatch 和语义。返回 decisions 和 units。失败原因见 trials 和此前的 gate 文件，优先分拆失败集合；有新证据再继续，穷尽时返回 decisions 和 `"exhausted": true`，写明剩余风险。
+2. **propose** 读取 queue 下时间分解、按暴露时间排序的 family 与 Host、分别按累计时长和暴露时长排序的 collective、间隙、mesh 及显存余量，结合原生 trace 和源码诊断。分别执行对应领域 skill。决策覆盖全部六个领域，包括无信号的项。先解决容量、工作量和精度阻塞，再按关键路径和可行性组织实验。查看 trials 中的 communication_review，复核新增、消失、调用数变化、绝对耗时或尾延迟增长的桶，给出修复试验或缺证原因。不要把重叠的候选时间相加。实现新算子先走计算 skill，未通过局部门禁的单元不能入组。对已有实现也要验证实际 dispatch 和语义。返回 decisions 和 units。失败原因见 trials 和此前的 gate 文件，优先分拆失败集合；有新证据再继续，穷尽时返回 decisions 和 `"exhausted": true`，写明剩余风险。
 3. **verify** 根据 before、after、queue 在同种 profile 上验变更生效。queue.comparison 按新减旧列出 Stage 分解变化、变慢项和每个 kernel 的次数、时间变化。先确认同一逻辑 rank、同一优化步和采集范围。coverage_known 为假时回查原生 DB，缺失的 family 不能作为消除证据。查真实 kernel/字节/消息数、Host 调用链、fallback、后移的同步、显存转移和新热点。记录证据和结果，返回 `{"dispatch_verified":true,"profile_rescan":true}`，有缺口时对应字段填 false。即使精度失败也要保存复扫用于归因。
 4. **resources** 查 requests.runs 对应的全部运行及最紧张的 rank，检查真实环境、OOM、额外保护指标、日志、校验和、独立冷启动相互对应。返回原顺序的 runs 列表及 resources_verified。通过后还要由脚本核对逐步精度、A0、性能和阈值。
 

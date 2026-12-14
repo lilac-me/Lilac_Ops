@@ -56,7 +56,7 @@ with tarfile.open(temp, "r|gz") as archive:
         name = PurePosixPath(entry.name).name
         digest = hashlib.sha256()
         with archive.extractfile(entry) as source:
-            if name in {database, "step_trace_time.csv"}:
+            if name in {database, "step_trace_time.csv", "communication.json"}:
                 with (root / name).open("wb") as local:
                     for block in iter(lambda: source.read(2**20), b""):
                         digest.update(block)

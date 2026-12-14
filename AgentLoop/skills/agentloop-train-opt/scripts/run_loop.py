@@ -162,6 +162,10 @@ def run(directory, policy, budget, adapter, original=None):
         # Even a rejected combination has useful evidence for the next split.
         rescan = plan(trial["scan"], state)
         rescan["comparison"] = compare(baseline["scan"], trial["scan"])
+        entry["communication_review"] = [
+            {k: bucket[k] for k in ("op", "group", "ranks", "elements", "dtype", "algorithm",
+                                    "absolute_grew", "delta")}
+            for bucket in rescan["comparison"]["collectives"]["buckets"] if bucket["review"]]
         if stream_kernels:
             same_step = baseline["run"].get("profiled_optimizer_step") == trial["run"].get("profiled_optimizer_step")
             changes = {row["kernel"]: row["concurrency"] for row in rescan["comparison"]["families"]}
@@ -188,7 +192,8 @@ def run(directory, policy, budget, adapter, original=None):
                     not diagnostic or ms < diagnostic["mean_complete_step_ms"]):
                 diagnostic = dict(run_tag=trial["run"]["run_tag"], config=config,
                                   mean_complete_step_ms=ms, rescan=entry["rescan"],
-                                  domains=rescan["domains"], worklist=rescan["worklist"])
+                                  domains=rescan["domains"], worklist=rescan["worklist"],
+                                  communication_order=rescan["communication_order"])
             continue
         while len(candidates) < policy["pairs"]:
             if len(controls) == len(candidates):

@@ -22,6 +22,13 @@ python3 scripts/check-attention-kernel.py ASCEND_PROFILER_OUTPUT/ascend_pytorch_
 
 - 相同直接父算子在不同上层调用链会分别计数。family 的每个 Host 组提供全链与设备时间并集、扣除通信后的区间和 backward_context。后者仅提示反向上下文，需结合源码、重算开关、执行次数验证。同一前向实现若在两种上下文都出现，优先检查 checkpoint 是否重复执行该段逻辑。各组存在重叠时以整个 family 的并集为准。
 
+## 通信证据
+
+- 每个 rank 和采样窗口使用独立的工作目录。导出脚本在校验完整包的同时提取原生 DB、step CSV 和可用的 `communication.json`。同目录 JSON 按完整事件名、开始时间和耗时唯一匹配。缺失、歧义或时间错位时分解保留未知。检查 `timing_matches/calls`。同步时间可能包含在等待中，不能再加一次。
+- `collectives` 以原语、组、rank 数、元素数、dtype 和算法分桶。`event_ms` 与 `event_ms_without_compute` 为逐次累计，后者扣除计算并集。全步通信和未掩盖通信都以原生区间并集为准。各桶可能重叠，不能相加还原步时。`events` 记录时间顺序、Host 链、原生计时拆分和调度任务。
+- `tail_minus_head_ms` 是同桶按时间排序后末段减首段的中位数差，每段取调用数除以四向下取整。少于四次时为未知。先查正向增长，再用逐次 Host 事件区分层间漂移与混入不同训练阶段。
+- `scheduler_matches` 是关联到调度任务的通信次数。按 `events[].scheduler[].task_type` 和 kernel 名核实 AI CPU，无调度关联且设备传输或规约任务直接关联 launch 时，记录 `direct_payload_link` 和任务分布，复查 Host 内嵌 API。单独的 Notify 不能证明下发路径。其余缺证项为未知。具体操作见[通信诊断](../../agentloop-train-communication/SKILL.md)。
+
 ## 流并发与耗时分布
 
 同一设备、进程和完整步内，每个 family 和已关联的 Host 组都输出事件时长中位数 `p50_ms` 与按秩取值的 `p95_ms`。扫描器先在每条流内合并相交区间，再用半开区间统计同时忙碌的不同流数。`streams.calls_by_stream` 为各流事件数，`active_ms` 按并发度分桶，各桶之和等于 `union_ms`。`peak` 为峰值并发度，`concurrent_ms` 为至少两条流同时工作的时间。流 ID 缺失时 `streams` 为 null，不能推断串行。跨版本用时长和分布对照，流编号可能变化。

@@ -30,7 +30,9 @@ description: 编排大模型训练端到端调优。从真实训练基线和 pro
 | 设备热点、串行反向长尾、低 MFU、GEMM/GMM 或融合 | [计算算子](../agentloop-train-compute/SKILL.md) | 原实现、形态、精度及 CANNBot/真机结果 |
 | HBM、OOM、激活/optimizer swap、重计算或预取 | [显存](../agentloop-train-memory/SKILL.md) | 压力来源、各 rank 峰值、配置和容量/吞吐对照 |
 | Free、Host 下发、stream/event、队列或阶段空档 | [Free 消除](../agentloop-train-free/SKILL.md) | 区间分桶、依赖归因和调度对照 |
-| 裸露通信、慢 peer、冗余 collective 或多流掩盖 | [通信掩盖与去除](../agentloop-train-communication/SKILL.md) | 通信归属、暴露与替换/消除证据 |
+| 通信累计耗时、长尾、逐层增长、暴露、慢 peer、冗余 collective 或多流掩盖 | [通信掩盖与去除](../agentloop-train-communication/SKILL.md) | 绝对耗时、暴露、调度路径、等待归因和复采结果 |
+
+通信每轮独立检查两份队列。用 `communication_order` 中的索引读取 `domains.communication`。按 `kind=collective_absolute` 看累计耗时及单次 P50/P95/max，按 `kind=collective` 看未掩盖耗时，分别排序，不能只取混排前几项。完全掩盖的长尾也交通信领域处理。复采检查 `comparison.collectives.buckets` 与 `trials[].communication_review`。发生反向逐层变慢、绝对耗时增长或调度路径异常时，追到源头并试修，区分已验证的整网提速和未解决的通信问题。
 
 跨领域候选共享同一 baseline、rank/step 和证据路径。改变拓扑时同时核对分片、容量、通信与下发空档。明显热点直接进入对应领域诊断。
 

@@ -20,7 +20,7 @@ description: Mandatory system-level decision policy for AgentLoop optimization. 
 
 - 识别真正阻塞下游完成的算子/子图，考虑多 stream 重叠、计算与通信掩盖、Host launch/等待、PP stage 或慢 rank、FSDP prefetch、同步边界，以及推理 scheduler、batch、Prefill/Decode/Mixed 等。
 - 同一时段的重叠仅说明可能被掩盖，不单独证明因果关系；同一 stream 相邻也不证明数据依赖。需要真实依赖、同步等待、关键完成时间和 rank/phase 证据。关键路径可能随优化转移到其他 rank/stream。
-- 将候选分为 CRITICAL（证据支持关键路径）、PARTIAL（仅部分暴露）、HIDDEN（证据支持无可观测关键路径贡献）、UNKNOWN（不足以判断）。注明证据文件、rank/phase、step/iteration、时间区间与判断依据。HIDDEN 本轮不优化；UNKNOWN 先补证据，可进行明确标记的有限诊断实验，不宣称收益或自动排序为关键路径。
+- 将候选分为 CRITICAL（证据支持关键路径）、PARTIAL（仅部分暴露）、HIDDEN（证据支持无可观测关键路径贡献）、UNKNOWN（不足以判断）。注明证据文件、rank/phase、step/iteration、时间区间与判断依据。HIDDEN 通常不进入本轮优化。训练通信例外，即使完全掩盖也要检查绝对耗时、尾延迟和逐层增长，定位异常并验证修复。整网收益另行实测。UNKNOWN 先补证据，可进行明确标记的有限诊断实验，不宣称收益或自动排序为关键路径。
 - 不允许以 kernel 累计耗时/全部 kernel 耗时之和作为整网时间占比；不同 stream、rank 的重叠不能重复计算。单 rank trace 无法证明跨 rank 整网关键路径时，应降低置信度而非假定其它 rank 相同。
 
 ## 3. 收益预告（调用 CANNBot 前必须记录）

@@ -9,7 +9,8 @@ import pathlib
 import sqlite3
 import sys
 
-from native_host_attribution import host_attribution, summarize_hosts
+from native_host_attribution import host_attribution
+from collective_evidence import collectives
 
 
 def gap_bucket(length):
@@ -39,32 +40,10 @@ def native_window(db, steps):
                 totals_us={key: totals.get(i, 0)/1000 for i, key in enumerate(labels)})
 
 
-def analyze(db, bin_ms=2000):
+def analyze(db, bin_ms=2000, communication_json=None):
     compute = list(db.execute(
         "SELECT startNs, endNs FROM OVERLAP_ANALYSIS WHERE type=0 ORDER BY startNs"
     ))
-    ends = [end for _, end in compute]
-    groups = collections.defaultdict(lambda: [0, 0, 0])
-    connections = collections.defaultdict(list)
-    for name, group, ranks, count, dtype, start, end, conn in db.execute("""
-        SELECT n.value, g.value, o.rankSize, o.count, d.name, o.startNs, o.endNs, o.connectionId
-        FROM COMMUNICATION_OP o
-        JOIN STRING_IDS n ON n.id=o.opName
-        JOIN STRING_IDS g ON g.id=o.groupName
-        LEFT JOIN ENUM_HCCL_DATA_TYPE d ON d.id=o.dataType
-        ORDER BY o.startNs, o.connectionId
-    """):
-        overlap = 0
-        i = bisect.bisect_right(ends, start)
-        while i < len(compute) and compute[i][0] < end:
-            overlap += min(compute[i][1], end) - max(compute[i][0], start)
-            i += 1
-        key = name.split("__", 1)[0], group, ranks, count, dtype
-        stats = groups[key]
-        connections[key].append(conn)
-        stats[0] += 1
-        stats[1] += end - start
-        stats[2] += end - start - overlap
     gaps = collections.defaultdict(lambda: [0, 0])
     steps = list(db.execute("SELECT id, startNs, endNs FROM STEP_TIME ORDER BY startNs"))
     free_intervals = list(db.execute(
@@ -76,7 +55,6 @@ def analyze(db, bin_ms=2000):
         gaps[label][0] += 1
         gaps[label][1] += length
     launches, tails = gap_launch(db, free_intervals)
-    hosts = host_attribution(db, (conn for group in connections.values() for conn in group))
     return {
         "native_window": native_window(db, steps),
         "steps": [dict(id=i, wall_ms=(end-start)/1e6) for i, start, end in steps],
@@ -85,13 +63,7 @@ def analyze(db, bin_ms=2000):
         "medium_gap_next_launch": launches.get("0.1–1 ms", {}),
         "gap_next_launch": launches,
         "long_gap_context": tails,
-        "collectives": [
-            dict(op=op, group=group, ranks=ranks, elements=count, dtype=dtype,
-                 calls=n, event_ms=ns/1e6, event_ms_without_compute=exposed/1e6,
-                 hosts=summarize_hosts(connections[op, group, ranks, count, dtype], hosts))
-            for (op, group, ranks, count, dtype), (n, ns, exposed) in
-            sorted(groups.items(), key=lambda item: item[1][2], reverse=True)
-        ],
+        "collectives": collectives(db, compute, communication_json),
     }
 
 
@@ -206,7 +178,7 @@ def main():
     if args.limit is not None and args.limit < 1:
         parser.error("--limit must be positive")
     with sqlite3.connect(args.db.resolve().as_uri() + "?mode=ro", uri=True) as db:
-        report = analyze(db, args.bin_ms)
+        report = analyze(db, args.bin_ms, args.db.with_name("communication.json"))
         if args.scan_kernels:
             skills = pathlib.Path(__file__).resolve().parents[2]
             sys.path.insert(0, str(skills / "agentloop-train-compute" / "scripts"))
