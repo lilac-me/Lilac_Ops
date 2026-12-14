@@ -44,3 +44,8 @@ python3 scripts/run_loop.py "$work" --policy "$policy" --budget "$starts"
 - Megatron 原生日志可以提供基准时间与 loss。核实 optimizer step 和 microbatch 的关系，另取真实梯度、样本标识和词元计数。不要从吞吐倒推有效 token。流水并行只在实际计算 loss 的 stage 读取，在统一口径下归约。各 rank 显存都要记录。
 - FSDP/FSDP2 在切分前留下每步全局样本与监督摘要，或确认切分顺序后复原。用训练框架已有的全局指标或 scheduler 接口取得学习率，封装优化器不保证提供 param_groups。若第一步无法读取，隔离适配器故障再从原权重重启。
 - 并行、量化或算子路径改变计算顺序时，增加固定输入的 logits、实际 loss 分母、梯度向量与参数更新检查。无法直接比较分片时按逻辑参数归并。局部错误和 A/A 漂移不允许用更宽的均值阈值覆盖。若时延目标和精度约束冲突，应如实报告最接近目标的合格候选或没有合格方案。
+
+## 复扫引导与多流证据
+
+- 若出现 `queue.diagnostic`，其 domains 和 worklist 来自快于当前对照、通过局部检查和首次资源数值筛查、复采确认生效、但绝对目标未达的最快首测。沿 rescan 找到对应 verify 请求核对差异。可继续叠加兼容单元，提案必须显式带齐所依赖的配置。外层 queue 仍对应当前保留版，diagnostic 不能改写基线或替代独立复测。
+- 纯调度试验给选中单元增加 `stream_kernels` 字符串列表，直接配置时与 config 同级。取本轮设备全名，不按名称子串匹配。执行器对每个声明的 family 比较保留版和复采的完整 shape、dtype、format、任务类型、block 数及调用次数，要求出现真实并发、并发区间增加且并集缩短。结果见 verify 请求的 `queue.stream_checks` 和 summary 的 trials。缺证据或失败不能通过适配器布尔值覆盖。核查 [多流实验协议](../../agentloop-train-compute/references/independent-streams.md) 后再填写 dispatch_verified。

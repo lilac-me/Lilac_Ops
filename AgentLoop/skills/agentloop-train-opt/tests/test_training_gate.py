@@ -66,6 +66,22 @@ class GateTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.gate()
 
+    def test_equal_tokens_do_not_hide_a_different_packing(self):
+        self.p["require_packing"] = True
+        with self.assertRaisesRegex(ValueError, "missing packing"):
+            self.gate()
+        for r in self.a + self.b:
+            for row in r["samples"]:
+                row["packing"] = "same"
+        self.assertTrue(self.gate()["accepted"])
+        self.b[-1]["samples"][0]["packing"] = "other"
+        with self.assertRaisesRegex(ValueError, "packing"):
+            self.gate()
+        del self.p["require_packing"]
+        del self.b[-1]["samples"][0]["packing"]
+        with self.assertRaisesRegex(ValueError, "missing packing"):
+            self.gate()
+
     def test_noise_and_resources(self):
         self.a[1].update(mean_complete_step_ms=115, max_rank_window_seconds=.23)
         self.assertEqual(self.gate()["status"], "NO_E2E_GAIN")

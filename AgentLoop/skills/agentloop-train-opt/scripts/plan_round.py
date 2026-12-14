@@ -1,5 +1,6 @@
 """Build a domain queue from one native scan, with explicit handling of every branch."""
 import argparse
+from collections import Counter, defaultdict
 import json
 import math
 from pathlib import Path
@@ -8,12 +9,12 @@ from pathlib import Path
 def dispatch(domains):
     """Priority of investigations. Durations from different views are not additive."""
     items = []
-    def add(skill, kind, ms, source, followup):
+    def add(skill, kind, ms, source, followup, **details):
         if not math.isfinite(ms) or ms < 0:
             raise ValueError(f"invalid exposure for {source}")
         if ms:
             items.append(dict(skill="agentloop-train-" + skill, kind=kind,
-                              observed_ms=ms, source=source, check=followup))
+                              observed_ms=ms, source=source, check=followup, **details))
 
     for i, family in enumerate(domains["compute"]):
         shapes = family["top_shapes"]
@@ -22,7 +23,18 @@ def dispatch(domains):
         if covered != family["calls"]:
             add("profiling", "host_attribution", family["outside_comm_ms"], f"compute[{i}]",
                 "resolve missing or ambiguous Host links before a rewrite")
-        if any(x.get("task_type") == "AI_CPU" for x in shapes):
+        # A skewed duration distribution is a prompt to check independence, not proof
+        # of idle cores. Keep the ordinary kernel route even without timing or Host links.
+        cpu = any(x.get("task_type") == "AI_CPU" for x in shapes)
+        if not cpu and covered == family["calls"] and (family.get("streams") or {}).get("peak") == 1:
+            for j, group in enumerate(hosts.get("groups", [])):
+                if (group.get("backward_context") and group["calls"] > 1
+                        and group.get("p50_ms", 0) > 0 and group.get("p95_ms", 0) >= 2 * group["p50_ms"]
+                        and group.get("union_ms_without_communication", 0) > 0):
+                    add("compute", "serial_backward", group["union_ms_without_communication"], f"compute[{i}]",
+                        "check independent writes, skew, reduction order and memory before a stream sweep",
+                        host_group=j)
+        if cpu:
             kind = "host_fallback"
         elif any(x.get("dense_mnk") for x in shapes):
             kind = "dense_math"
@@ -49,6 +61,20 @@ def dispatch(domains):
     return sorted(items, key=lambda x: -x["observed_ms"])
 
 
+def check_window(scan, row):
+    steps = scan.get("steps")
+    if steps is not None and (len(steps) != 1 or str(steps[0]["id"]) != str(row.get("Step"))):
+        raise ValueError("DB and CSV must describe the same single step")
+    native = scan.get("native_window")
+    if not native:
+        return
+    if native["device"] is not None and str(native["device"]) != str(row.get("Device_id")):
+        raise ValueError("different DB and CSV devices")
+    for key in ("Computing", "Communication", "Communication(Not Overlapped)", "Free"):
+        if not math.isclose(float(row[key]), native["totals_us"][key], rel_tol=0, abs_tol=1):
+            raise ValueError(f"different DB and CSV windows for {key}")
+
+
 def plan(scan, ledger):
     if scan.get("scan_coverage", {}).get("truncated"):
         raise ValueError("preview only: rescan without --limit")
@@ -56,6 +82,7 @@ def plan(scan, ledger):
     if len(rows) != 1:
         raise ValueError("provide a scan of one complete optimizer step")
     row = rows[0]
+    check_window(scan, row)
     fields = ("Stage", "Computing", "Communication(Not Overlapped)", "Communication", "Free")
     stage, compute, exposed, comm, free = (float(row[k]) / 1000 for k in fields)
     if (not all(math.isfinite(t) and t >= 0 for t in (stage, compute, exposed, comm, free))
@@ -69,6 +96,7 @@ def plan(scan, ledger):
                           comm_ms=comm, free_ms=free),
         "compute": [dict(kernel=x["kernel"], calls=x["calls"], shapes=x["shape_buckets"],
                          outside_comm_ms=x["union_ms_without_communication"], hosts=x.get("hosts"),
+                         event_ms=x.get("event_ms"), union_ms=x.get("union_ms"), streams=x.get("streams"),
                          top_shapes=[{k: v for k, v in row.items() if k != "hosts"}
                                      for row in x.get("top_shape_buckets", [])])
                     for x in families],
@@ -146,28 +174,72 @@ def collective_changes(before, after):
     return dict(complete=True, buckets=buckets)
 
 
+def shape_counts(scan):
+    """Compare the full device workload, including rare shapes outside the preview."""
+    keys = ("input_shapes", "input_dtypes", "input_formats", "output_shapes",
+            "output_dtypes", "output_formats", "task_type", "block_num")
+    counts = defaultdict(Counter)
+    incomplete = set()
+    for row in scan.get("hotspots", []):
+        key = tuple(row.get(k) for k in keys)
+        if any(v in (None, "", "N/A") for v in key):
+            incomplete.add(row["kernel"])
+        counts[row["kernel"]][key] += row["calls"]
+    return {k: v for k, v in counts.items() if k not in incomplete}
+
+
+def stream_change(first, last, left_counts, right_counts, complete):
+    a, b = first.get("streams"), last.get("streams")
+    same_work = bool(complete and left_counts and left_counts == right_counts
+                     and sum(left_counts.values()) == first.get("calls") == last.get("calls"))
+    result = dict(before=a, after=b, same_work=same_work, overlap_verified=False)
+    if not a or not b:
+        return result
+    result.update(delta_event_ms=last["event_ms"] - first["event_ms"],
+                  delta_union_ms=last["union_ms"] - first["union_ms"])
+    linked = all((f.get("hosts") or {}).get("statuses", {}).get("linked") == f.get("calls")
+                 for f in (first, last))
+    result["overlap_verified"] = (same_work and linked and b["peak"] > 1
+                                  and b["concurrent_ms"] > a["concurrent_ms"]
+                                  and result["delta_union_ms"] < 0)
+    return result
+
+
 def compare(before, after):
     """Track changes to the same rank's decomposition separately from training time."""
     a, b = (plan(scan, {})["domains"] for scan in (before, after))
     left, right = (scan["native_step_trace_time_us"][0] for scan in (before, after))
     if left.get("Device_id") != right.get("Device_id"):
         raise ValueError("different profile devices")
+    windows = [scan.get("native_window", {}) for scan in (before, after)]
+    if left.get("Step") != right.get("Step"):
+        raise ValueError("different profile steps")
+    ranks = [w.get("rank") for w in windows]
+    if None not in ranks and ranks[0] != ranks[1]:
+        raise ValueError("different profile ranks")
+    matched_window = all(scan.get("steps") and w.get("compute_in_step") is True
+                         and isinstance(w.get("rank"), int) and w["rank"] >= 0
+                         and w.get("device") is not None and w.get("totals_us")
+                         for scan, w in zip((before, after), windows))
     delta = {k: b["profiling"][k] - value for k, value in a["profiling"].items()}
     def families(domain):
         return {f["kernel"]: f for f in domain["compute"]}
     old, new = families(a), families(b)
+    shapes_a, shapes_b = shape_counts(before), shape_counts(after)
+    complete = all(scan.get("scan_coverage", {}).get("truncated") is False for scan in (before, after))
     rows = []
     for key in sorted(set(old) | set(new)):
         first, last = old.get(key, {}), new.get(key, {})
+        change = stream_change(first, last, shapes_a.get(key), shapes_b.get(key), complete and matched_window)
         rows.append(dict(kernel=key, calls_before=first.get("calls", 0),
                          calls_after=last.get("calls", 0),
+                         concurrency=change,
                          delta_outside_comm_ms=last.get("outside_comm_ms", 0) - first.get("outside_comm_ms", 0)))
     rows.sort(key=lambda r: -abs(r["delta_outside_comm_ms"]))
     return dict(delta_ms=delta, families=rows,
                 collectives=collective_changes(a["communication"], b["communication"]),
                 grew=[k for k in ("compute_ms", "exposed_ms", "free_ms") if delta[k] > 0],
-                coverage_known=all(scan.get("scan_coverage", {}).get("truncated") is False
-                                   for scan in (before, after)))
+                coverage_known=complete, matched_window=matched_window)
 
 
 if __name__ == "__main__":

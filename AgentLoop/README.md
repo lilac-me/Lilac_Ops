@@ -37,10 +37,12 @@ Agent 负责按 Skill 编排内部脚本；用户无需手工拼接多个 Python
 | --- | --- |
 | [定量分析](skills/agentloop-train-profiling/SKILL.md) | 基线、原生 Level1 采集及完整目录校验、设备时间分解 |
 | [并行策略](skills/agentloop-train-parallel/SKILL.md) | mesh、SP/EP/FSDP、token 口径及拓扑对照 |
-| [计算算子](skills/agentloop-train-compute/SKILL.md) | 真实设备热点、CANNBot 语言路由、单算子精度及性能 |
+| [计算算子](skills/agentloop-train-compute/SKILL.md) | 真实设备热点、独立分片多流、CANNBot 语言路由、单算子精度及性能 |
 | [显存](skills/agentloop-train-memory/SKILL.md) | HBM、OOM、activation/optimizer swap、重计算 |
 | [Free 消除](skills/agentloop-train-free/SKILL.md) | Host 下发、队列、stream/event 与阶段空档 |
 | [通信掩盖与去除](skills/agentloop-train-communication/SKILL.md) | 进程组、暴露通信、peer 等待、去除或掩盖 collective |
+
+训练总入口根据实际 Profile 识别串行反向长尾，按[分片并发流程](skills/agentloop-train-compute/references/independent-streams.md)验证依赖和梯度，再比较相同调用规模下的并发时间与区间并集。筛选提速但未达绝对目标时，可用[复采证据](skills/agentloop-train-opt/references/adapter.md)继续提出候选，仍对照最初精度基线和已保留配置。
 
 领域 Skill 内含可复用流程和 Qwen4 32K 场景证据。现有算子引擎继续承接具体算子任务；训练系统方案由 Agent 执行实验并验收。
 

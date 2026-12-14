@@ -2,7 +2,7 @@
 """Rank actual CANN kernel shapes and report Cube PMU and overlap evidence."""
 import argparse
 import bisect
-from collections import defaultdict
+from collections import Counter, defaultdict
 import json
 from pathlib import Path
 import sqlite3
@@ -44,9 +44,33 @@ def dense_dimensions(inputs, output):
     return None
 
 
-def interval_statistics(records, comm, comm_ends):
-    durations = [end - start for start, end, _, _ in records]
-    union = merge((start, end) for start, end, _, _ in records)
+def stream_statistics(records):
+    """Sweep distinct active streams, merging nested events on each stream first."""
+    streams = defaultdict(list)
+    for start, end, _, _, stream in records:
+        if not isinstance(stream, int) or not 0 <= stream < 0xffffffff:
+            return None  # Missing IDs cannot establish either serial or concurrent execution.
+        streams[stream].append((start, end))
+    edges = Counter()
+    for spans in streams.values():
+        for start, end in merge(spans):
+            edges[start] += 1
+            edges[end] -= 1
+    levels = Counter()
+    active = last = 0
+    for stamp, change in sorted(edges.items()):
+        if active:
+            levels[active] += stamp - last
+        active += change
+        last = stamp
+    return dict(calls_by_stream={str(k): len(v) for k, v in sorted(streams.items())},
+                active_ms={str(k): v / 1e6 for k, v in sorted(levels.items())},
+                peak=max(levels), concurrent_ms=sum(v for k, v in levels.items() if k > 1) / 1e6)
+
+
+def interval_statistics(records, comm, comm_ends, *, streams=False):
+    durations = sorted(r[1] - r[0] for r in records)
+    union = merge(r[:2] for r in records)
     without_comm = 0
     for start, end in union:
         i = bisect.bisect_right(comm_ends, start)
@@ -55,25 +79,38 @@ def interval_statistics(records, comm, comm_ends):
             overlap += min(end, comm[i][1]) - max(start, comm[i][0])
             i += 1
         without_comm += end - start - overlap
-    return dict(
+    stats = dict(
         calls=len(records), event_ms=sum(durations)/1e6,
         union_ms=sum(end - start for start, end in union)/1e6,
         union_ms_without_communication=without_comm/1e6,
     )
+    if streams:
+        stats.update(streams=stream_statistics(records), p50_ms=median(durations)/1e6,
+                     p95_ms=durations[(95 * len(durations) - 1) // 100]/1e6)
+    return stats
 
 
 def rank(db, limit=None):
     comm = merge(db.execute("SELECT startNs,endNs FROM OVERLAP_ANALYSIS WHERE type=1"))
     comm_ends = [end for _, end in comm]
     groups = defaultdict(list)
-    query = """
+    columns = {r[1] for r in db.execute("PRAGMA table_info(TASK)")}
+    stream = "t.streamId" if "streamId" in columns else "NULL"
+    scope = [f"t.{k}" for k in ("deviceId", "globalPid") if k in columns]
+    if scope:
+        contexts = db.execute("SELECT DISTINCT " + ",".join(scope) + """
+            FROM TASK t JOIN COMPUTE_TASK_INFO c ON t.globalTaskId=c.globalTaskId
+            WHERE t.endNs>t.startNs LIMIT 2""").fetchall()
+        if len(contexts) > 1:
+            raise ValueError("scan a single device and process at a time")
+    query = f"""
         WITH mac AS MATERIALIZED (
             SELECT globalTaskId, AVG(value) AS value FROM TASK_PMU_INFO
             WHERE name IN (SELECT id FROM STRING_IDS WHERE value='aic_mac_ratio')
             GROUP BY globalTaskId
         )
         SELECT op.value, ish.value, idt.value, ifm.value, osh.value, odt.value, ofm.value,
-               kind.value, c.blockNum, t.startNs, t.endNs, mac.value, t.connectionId
+               kind.value, c.blockNum, t.startNs, t.endNs, mac.value, t.connectionId, {stream}
         FROM COMPUTE_TASK_INFO c JOIN TASK t ON t.globalTaskId=c.globalTaskId
         JOIN STRING_IDS op ON op.id=c.name
         LEFT JOIN STRING_IDS ish ON ish.id=c.inputShapes
@@ -86,18 +123,18 @@ def rank(db, limit=None):
         LEFT JOIN mac ON mac.globalTaskId=c.globalTaskId
         WHERE t.endNs>t.startNs
     """
-    for *key, start, end, mac, conn in db.execute(query):
-        groups[tuple(key)].append((start, end, mac, conn))
+    for *key, start, end, mac, conn, sid in db.execute(query):
+        groups[tuple(key)].append((start, end, mac, conn, sid))
     result = []
     family_records = defaultdict(list)
     row_records = {}
     for (op, shape, dtype, fmt, output, out_dtype, out_fmt, task, blocks), records in groups.items():
-        ratios = [m for _, _, m, _ in records if isinstance(m, (int, float)) and 0 <= m <= 1]
+        ratios = [m for _, _, m, _, _ in records if isinstance(m, (int, float)) and 0 <= m <= 1]
         row = dict(
             kernel=op, input_shapes=shape, input_dtypes=dtype, input_formats=fmt,
             output_shapes=output, output_dtypes=out_dtype, output_formats=out_fmt,
             task_type=task, block_num=blocks,
-            p50_ms=median(end - start for start, end, _, _ in records)/1e6,
+            p50_ms=median(end - start for start, end, _, _, _ in records)/1e6,
             aic_mac_ratio_mean=sum(ratios)/len(ratios) if ratios else None,
             aic_mac_ratio_samples=len(ratios),
             **interval_statistics(records, comm, comm_ends),
@@ -117,7 +154,7 @@ def rank(db, limit=None):
         family_shapes[row["kernel"]].append(row)
     families = [
         dict(kernel=name, shape_buckets=len(family_shapes[name]),
-             **interval_statistics(records, comm, comm_ends))
+             **interval_statistics(records, comm, comm_ends, streams=True))
         for name, records in family_records.items()
     ]
     families.sort(key=lambda row: row["union_ms_without_communication"], reverse=True)
@@ -130,16 +167,16 @@ def rank(db, limit=None):
         "kernel_families": families[:limit],
     }
     connections = {conn for family in report["kernel_families"]
-                   for _, _, _, conn in family_records[family["kernel"]]}
+                   for _, _, _, conn, _ in family_records[family["kernel"]]}
     shape_rows = [row for category in ("hotspots", "matmul", "rope") for row in report[category]]
-    connections.update(conn for row in shape_rows for _, _, _, conn in row_records[id(row)])
+    connections.update(conn for row in shape_rows for _, _, _, conn, _ in row_records[id(row)])
     hosts = host_attribution(db, connections)
     for family in report["kernel_families"]:
         name = family["kernel"]
         records = family_records[name]
         family["hosts"] = summarize_hosts(
             (r[3] for r in records), hosts, records=records,
-            timing=lambda rows: interval_statistics(rows, comm, comm_ends),
+            timing=lambda rows: interval_statistics(rows, comm, comm_ends, streams=True),
         )
         family["top_shape_buckets"] = family_shapes[name][:3]
         shape_rows.extend(family["top_shape_buckets"])

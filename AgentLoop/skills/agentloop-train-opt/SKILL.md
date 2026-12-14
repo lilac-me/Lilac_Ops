@@ -27,7 +27,7 @@ description: 编排大模型训练端到端调优。从真实训练基线和 pro
 | --- | --- | --- |
 | 缺 profile、采样窗口、设备 shape/PMU 或统一计时口径 | [定量分析](../agentloop-train-profiling/SKILL.md) | 样本、基线、时间分解与候选定位 |
 | mesh、SP/EP、分片、microbatch 或并行流水失衡 | [并行策略](../agentloop-train-parallel/SKILL.md) | 实际拓扑、工作量、跨域影响与拓扑对照 |
-| 设备 kernel 热点、低 MFU、GEMM/GMM 或融合 | [计算算子](../agentloop-train-compute/SKILL.md) | 原实现、形态、精度及 CANNBot/真机结果 |
+| 设备热点、串行反向长尾、低 MFU、GEMM/GMM 或融合 | [计算算子](../agentloop-train-compute/SKILL.md) | 原实现、形态、精度及 CANNBot/真机结果 |
 | HBM、OOM、激活/optimizer swap、重计算或预取 | [显存](../agentloop-train-memory/SKILL.md) | 压力来源、各 rank 峰值、配置和容量/吞吐对照 |
 | Free、Host 下发、stream/event、队列或阶段空档 | [Free 消除](../agentloop-train-free/SKILL.md) | 区间分桶、依赖归因和调度对照 |
 | 裸露通信、慢 peer、冗余 collective 或多流掩盖 | [通信掩盖与去除](../agentloop-train-communication/SKILL.md) | 通信归属、暴露与替换/消除证据 |
@@ -44,5 +44,7 @@ description: 编排大模型训练端到端调优。从真实训练基线和 pro
 
 
 ## 阶段 4 · 决定下一轮
+
+当组合比当前对照快但没达到绝对目标时，优先查看 `queue.diagnostic` 的复扫和剩余暴露，按新增证据构造完整候选。继续用原始 A0 和已保留的 A 验收，不将筛选样本升格为基线。
 
 运行 [training_gate.py](scripts/training_gate.py)，把状态交回 plan_round。A/A 不稳先定位首处分叉。B 精度不合格即撤销并拆分组合。筛选通过后补齐至少三组独立 A/B，验证实际生效、完整复采及资源门禁。每次保留后还需核对最初基线，重排剩余候选并继续执行。达到目标、候选耗尽或预算用完才收尾，报告尚未闭合的验证。合成短程和真实收敛分别下结论。

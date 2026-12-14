@@ -11,7 +11,7 @@ sys.path[:0] = [
 ]
 from native_host_attribution import host_attribution, summarize_hosts
 from rank_device_kernels import rank
-from analyze_collective_exposure import classify_gaps, long_gap_context
+from analyze_collective_exposure import classify_gaps, long_gap_context, native_window
 
 
 class NativeProfileScanTest(unittest.TestCase):
@@ -96,6 +96,43 @@ class NativeProfileScanTest(unittest.TestCase):
         self.assertEqual(long["ms"], 10)
         self.assertEqual(long["before_api_start_ms"], 3)
         self.assertEqual(long["longest"][0]["next_kernel"], "s")
+
+    def test_distinct_streams_and_half_open_intervals(self):
+        self.assertIsNone(rank(self.db)["kernel_families"][0]["streams"])
+        self.db.executescript("""
+            ALTER TABLE TASK ADD COLUMN streamId INTEGER;
+            UPDATE TASK SET streamId=globalTaskId;
+            INSERT INTO TASK VALUES (3,1500000,2500000,101,1),(4,4000000,5000000,102,3);
+            INSERT INTO COMPUTE_TASK_INFO VALUES (3,1,2,4,5,2,4,5,6,1),(4,1,3,4,5,3,4,5,6,1);
+        """)
+        f = rank(self.db)["kernel_families"][0]
+        self.assertEqual(f["streams"], dict(calls_by_stream={"1":2, "2":1, "3":1},
+                         peak=2, concurrent_ms=1, active_ms={"1":3, "2":1}))
+        self.assertEqual(f["event_ms"], 6)
+        self.assertEqual(f["union_ms"], 4)
+        self.assertTrue(all(g["streams"]["peak"] == 1 for g in f["hosts"]["groups"]))
+        self.db.execute("UPDATE TASK SET streamId=NULL WHERE globalTaskId=2")
+        self.assertIsNone(rank(self.db)["kernel_families"][0]["streams"])
+
+    def test_native_window_is_independent_of_step_csv(self):
+        self.db.executescript("""
+            CREATE TABLE RANK_DEVICE_MAP (rankId INTEGER, deviceId INTEGER);
+            INSERT INTO RANK_DEVICE_MAP VALUES (17,1);
+            DELETE FROM OVERLAP_ANALYSIS;
+            INSERT INTO OVERLAP_ANALYSIS VALUES (1000000,3000000,0),(3000000,4000000,2);
+        """)
+        window = native_window(self.db, [(1, 0, 4000000)])
+        self.assertEqual((window["rank"], window["device"]), (17, 1))
+        self.assertTrue(window["compute_in_step"])
+        self.assertEqual(window["totals_us"], {"Computing":2000, "Communication":0,
+                         "Communication(Not Overlapped)":1000, "Free":0})
+        self.assertFalse(native_window(self.db, [(1, 0, 3999999)])["compute_in_step"])
+
+    def test_reject_cross_rank_overlap(self):
+        self.db.execute("ALTER TABLE TASK ADD COLUMN deviceId INTEGER")
+        self.db.execute("UPDATE TASK SET deviceId=globalTaskId")
+        with self.assertRaisesRegex(ValueError, "single device"):
+            rank(self.db)
 
     def test_full_scan_by_default(self):
         full = rank(self.db)

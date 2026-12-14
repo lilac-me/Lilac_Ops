@@ -53,3 +53,5 @@ python3 scripts/plan_round.py scan.json --ledger gate.json > next.json
 ```
 
 `evidence.runs` 按 controls、candidates 顺序填写所有 run_tag。核对实际记录后写入布尔值 `dispatch_verified, local_checks, profile_rescan, resources_verified`，保留相应证据路径。这些是调用方提供的核验结果，脚本无法从布尔值证明真实性。至少三对，A 的窗口极差/中位数为性能噪声，每对降时均须高于噪声且达到预设正门槛。只有 `BOUNDED_GAIN` 表示此 workload 短程达标，不能外推生产精度。
+
+若 batch 摘要未包含分段、mask 或位置边界，固定逻辑样本顺序和规范化规则，逐步另写 `samples[].packing` 摘要，并在 policy 设 `require_packing=true`。提供该字段时所有步、所有对照和候选必须一致。缺失或漂移按工作量不匹配处理。旧记录仅在 batch 已覆盖这些语义时沿用，勿用空内容散列代替有效边界。

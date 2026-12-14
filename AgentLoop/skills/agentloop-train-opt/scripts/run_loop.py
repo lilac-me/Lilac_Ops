@@ -17,6 +17,19 @@ def write(path, obj):
     temp.replace(path)
 
 
+def requested_streams(proposal, ids):
+    """Only verify selected units. A rejected unit cannot constrain its peers."""
+    selected = [proposal] + [unit for unit in proposal.get("units", [])
+                             if unit["id"] in ids]
+    result = set()
+    for unit in selected:
+        kernels = unit.get("stream_kernels", [])
+        require(isinstance(kernels, list) and all(isinstance(k, str) and k.strip() for k in kernels),
+                "stream_kernels must list exact device kernel names")
+        result.update(kernels)
+    return sorted(result)
+
+
 def run(directory, policy, budget, adapter, original=None):
     """Run a bounded search starting from a frozen control. Use one directory per search."""
     require(type(budget) is int and budget >= 2, "budget counts cold starts, including A/A")
@@ -108,6 +121,7 @@ def run(directory, policy, budget, adapter, original=None):
     if state["status"] != "CONTROL_READY":
         return finish(state["status"])
     attempted = set()
+    diagnostic = None
     while used < budget:
         if len(attempted) >= budget:
             return finish("PROPOSAL_LIMIT")
@@ -115,21 +129,26 @@ def run(directory, policy, budget, adapter, original=None):
         queue["control"] = {k: baseline["run"][k] for k in
                             ("run_tag", "mean_complete_step_ms", "hbm_max_mib", "max_peak_reserved_bytes")}
         queue["control"]["headroom_to_limit_mib"] = policy["hbm_limit_mib"] - baseline["run"]["hbm_max_mib"]
+        if diagnostic and state["status"] == "TARGET_MISSED":
+            queue["diagnostic"] = diagnostic
         proposal = call("propose", queue=queue, retained=kept, trials=trials, remaining=budget-used)
         ledger = dict(state, decisions=proposal["decisions"])
         require(not plan(baseline["scan"], ledger)["pending"], "unresolved domains")
         if proposal.get("exhausted") is True:
             return finish("EXHAUSTED")
+        ids = []
         if "units" in proposal:
             selected = choose(proposal["units"], kept, trials)
             if not selected:
                 return finish("NEEDS_NEW_EVIDENCE")
-            proposal.update(selected)
+            ids = selected["units"]
+            proposal.update(config=selected["config"], local_checks=selected["local_checks"])
+        stream_kernels = requested_streams(proposal, ids)
         config = proposal["config"]
         key = json.dumps(config, sort_keys=True)
         require(config != kept and key not in attempted, "unchanged or repeated candidate")
         attempted.add(key)
-        entry = dict(config=config, parent=kept, proposal=history[-1], units=proposal.get("units", []))
+        entry = dict(config=config, parent=kept, proposal=history[-1], units=ids)
         trials.append(entry)
         if proposal.get("local_checks") is not True:
             entry.update(status="LOCAL_FAILED")
@@ -143,16 +162,33 @@ def run(directory, policy, budget, adapter, original=None):
         # Even a rejected combination has useful evidence for the next split.
         rescan = plan(trial["scan"], state)
         rescan["comparison"] = compare(baseline["scan"], trial["scan"])
+        if stream_kernels:
+            same_step = baseline["run"].get("profiled_optimizer_step") == trial["run"].get("profiled_optimizer_step")
+            changes = {row["kernel"]: row["concurrency"] for row in rescan["comparison"]["families"]}
+            rescan["stream_checks"] = {k: same_step and changes.get(k, {}).get("overlap_verified", False)
+                                       for k in stream_kernels}
+            entry["stream_checks"] = rescan["stream_checks"]
         verification = call("verify", before=baseline["run"]["run_tag"],
                             after=trial["run"]["run_tag"], queue=rescan, config=config)
         entry.update(rescan=history[-1], status=state["status"])
         if state["status"] == "BASELINE_UNSTABLE":
             return finish(state["status"])
-        if state["status"] != "SCREEN_ONLY":
+        verified = (all(verification.get(k) is True for k in ("dispatch_verified", "profile_rescan"))
+                    and all(rescan.get("stream_checks", {}).values()))
+        if state["status"] not in ("SCREEN_ONLY", "TARGET_MISSED"):
             continue
-        if not all(verification.get(k) is True for k in ("dispatch_verified", "profile_rescan")):
+        if not verified:
             entry.update(status="NOT_VERIFIED")
             state = dict(status="NOT_VERIFIED")
+            continue
+        if state["status"] == "TARGET_MISSED":
+            # Expose the fastest screened profile without changing A, A0 or the retained config.
+            ms = trial["run"]["mean_complete_step_ms"]
+            if ms < baseline["run"]["mean_complete_step_ms"] and (
+                    not diagnostic or ms < diagnostic["mean_complete_step_ms"]):
+                diagnostic = dict(run_tag=trial["run"]["run_tag"], config=config,
+                                  mean_complete_step_ms=ms, rescan=entry["rescan"],
+                                  domains=rescan["domains"], worklist=rescan["worklist"])
             continue
         while len(candidates) < policy["pairs"]:
             if len(controls) == len(candidates):
@@ -183,6 +219,7 @@ def run(directory, policy, budget, adapter, original=None):
             entry.update(status=state["status"])
             if state["accepted"]:
                 kept, baseline, controls = config, trial, candidates
+                diagnostic = None
                 if proposal.get("stop_on_gain") is True:
                     return finish("BOUNDED_GAIN")
     return finish("BOUNDED_GAIN" if state["accepted"] else "BUDGET_EXHAUSTED")

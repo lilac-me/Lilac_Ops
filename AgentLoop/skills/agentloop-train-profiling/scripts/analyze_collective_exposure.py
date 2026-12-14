@@ -20,6 +20,25 @@ def gap_bucket(length):
     return "1–10 ms" if length < 10_000_000 else ">=10 ms"
 
 
+def native_window(db, steps):
+    """Keep DB evidence independent of the adjacent CSV, which can be stale."""
+    labels = ("Computing", "Communication", "Communication(Not Overlapped)", "Free")
+    totals = dict(db.execute("""SELECT type, SUM(endNs-startNs) FROM OVERLAP_ANALYSIS
+                                GROUP BY type"""))
+    ids = {r[1] for r in db.execute("PRAGMA table_info(RANK_DEVICE_MAP)")}
+    mapping = []
+    if {"rankId", "deviceId"} <= ids:
+        mapping = db.execute("SELECT DISTINCT rankId,deviceId FROM RANK_DEVICE_MAP LIMIT 2").fetchall()
+    rank, device = mapping[0] if len(mapping) == 1 else (None, None)
+    bounds = db.execute("""SELECT MIN(t.startNs), MAX(t.endNs) FROM TASK t
+                           JOIN COMPUTE_TASK_INFO c ON c.globalTaskId=t.globalTaskId
+                           WHERE t.endNs>t.startNs""").fetchone()
+    contained = (len(steps) == 1 and bounds[0] is not None
+                 and steps[0][1] <= bounds[0] <= bounds[1] <= steps[0][2])
+    return dict(rank=rank, device=device, compute_in_step=contained,
+                totals_us={key: totals.get(i, 0)/1000 for i, key in enumerate(labels)})
+
+
 def analyze(db, bin_ms=2000):
     compute = list(db.execute(
         "SELECT startNs, endNs FROM OVERLAP_ANALYSIS WHERE type=0 ORDER BY startNs"
@@ -59,6 +78,7 @@ def analyze(db, bin_ms=2000):
     launches, tails = gap_launch(db, free_intervals)
     hosts = host_attribution(db, (conn for group in connections.values() for conn in group))
     return {
+        "native_window": native_window(db, steps),
         "steps": [dict(id=i, wall_ms=(end-start)/1e6) for i, start, end in steps],
         "free_buckets": {name: dict(calls=n, ms=ns/1e6) for name, (n, ns) in gaps.items()},
         "free_by_step_position": free_by_step(steps, free_intervals, bin_ms * 1_000_000),

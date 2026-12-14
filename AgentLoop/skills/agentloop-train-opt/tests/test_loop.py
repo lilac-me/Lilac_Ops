@@ -132,3 +132,33 @@ class LoopTest(unittest.TestCase):
             return result
         self.assertEqual(optimize(self.root, self.policy, 8, noisy)["status"], "BASELINE_UNSTABLE")
         self.assertEqual(len(self.records), 2)
+
+    def test_target_miss_guides_next_search_without_replacing_control(self):
+        def adapt(req):
+            result = self.adapter(req)
+            if req["action"] == "propose":
+                if req["trials"]:
+                    self.assertFalse(req["retained"])
+                    self.assertEqual(req["queue"]["control"]["run_tag"], "a0000-measure")
+                    hint = req["queue"]["diagnostic"]
+                    self.assertEqual(hint["domains"]["compute"][0]["kernel"], "DifferentAfter")
+                    self.assertEqual(hint["config"], {"exchange": True})
+                    result["exhausted"] = True
+                result["units"] = [unit("exchange", 12)]
+            return result
+        result = optimize(self.root, dict(self.policy, target_step_ms=85), 6, adapt)
+        self.assertEqual(result["last_gate"], "TARGET_MISSED")
+        self.assertFalse(result["retained"])
+        self.assertEqual(result["starts"], 3)
+
+    def test_stream_dispatch_needs_native_proof(self):
+        def adapt(req):
+            result = self.adapter(req)
+            if req["action"] == "propose":
+                result["units"] = [dict(unit("split", 9), stream_kernels=["UnknownMLP"])]
+            return result
+        result = optimize(self.root, self.policy, 6, adapt)
+        self.assertEqual(result["starts"], 3)
+        self.assertEqual(result["last_gate"], "NOT_VERIFIED")
+        self.assertEqual(result["trials"][0]["stream_checks"], {"UnknownMLP": False})
+        self.assertFalse(result["retained"])

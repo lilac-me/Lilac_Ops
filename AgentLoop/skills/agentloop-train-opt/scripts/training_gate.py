@@ -26,6 +26,7 @@ def check_policy(policy):
         number(atol)
         number(rtol)
     require(type(policy.get("require_determinism", True)) is bool, "invalid determinism flag")
+    require(type(policy.get("require_packing", False)) is bool, "invalid packing flag")
     require(0 < number(policy["min_gain"]) < 1, "invalid min_gain")
     require(number(policy["hbm_limit_mib"]) > 0, "invalid HBM limit")
     number(policy["reserved_delta"])
@@ -80,6 +81,9 @@ def check_run(run, policy):
             "missing run identity or effective config")
     if policy.get("require_determinism", True):
         require(run["deterministic"], "determinism required by policy")
+    if any("packing" in row for row in rows) or policy.get("require_packing", False):
+        require(all(isinstance(row.get("packing"), str) and row["packing"].strip() for row in rows),
+                "missing packing digest")
     for row in rows:
         require(row["batch"] and len(row["tokens"]) == 2 and
                 all(type(x) is int and x > 0 for x in row["tokens"]) and
@@ -95,7 +99,7 @@ def check_run(run, policy):
                                      rel_tol=1e-6), "invalid completion time")
     require(number(run["max_peak_reserved_bytes"]) > 0, "allocator data")
     require(0 < number(run["hbm_max_mib"]), "missing HBM samples")
-    return run["identity"], run["deterministic"], [(s["batch"], s["tokens"], s["lr"]) for s in rows]
+    return run["identity"], run["deterministic"], [(s["batch"], s.get("packing"), s["tokens"], s["lr"]) for s in rows]
 
 
 def config(run):
@@ -110,7 +114,7 @@ def evaluate(policy, controls, candidates, evidence, original=None):
     require(len({r["run_tag"] for r in runs}) == len(runs), "duplicate run")
     identity = check_run(controls[0], policy)
     for r in runs[1:]:
-        require(check_run(r, policy) == identity, "different checkpoint, batch, token counts or LR")
+        require(check_run(r, policy) == identity, "different checkpoint, batch, packing, token counts or LR")
     for group in (controls, candidates):
         require(all(config(r) == config(group[0]) for r in group), "config changed across repeats")
     if original is None:
