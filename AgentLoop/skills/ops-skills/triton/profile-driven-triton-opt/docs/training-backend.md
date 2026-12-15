@@ -1,4 +1,6 @@
-# Megatron / FSDP 训练接入（v1）
+# 单算子引擎的 Megatron / FSDP 训练接入
+
+以下默认窗口仅适用于 `model_hotspot.py` 的训练模板。完整训练调优按[实机流程](../../../../../docs/real-machine-test.md)确定本次采样窗口和复测次数。
 
 AgentLoop 不感知 FSDP 的具体框架（VeOmni、TorchTitan 等），只要求原有启动命令能运行，以及在完整 optimizer iteration 边界推进 Hook 或原生 profiler。默认 20 个完整训练 step（相对于本次训练开始，不是 checkpoint 的全局 step），1–10 不采集、11 profiler warmup、12–14 active、15–20 不采集，正常退出。三次训练均独立从同一 checkpoint 和数据开始：profile、baseline、regression。后两次关闭 profiler，统计第 11–20 个 step。不会在训练进程内调用 CANNBot。
 

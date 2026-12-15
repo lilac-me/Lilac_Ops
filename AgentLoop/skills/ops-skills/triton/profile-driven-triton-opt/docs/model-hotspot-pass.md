@@ -1,7 +1,7 @@
 # 整网单算子热点优化
 
 一次采集确定热点候选，本轮仅选一个算子，由 CANNBot 自主多轮迭代，接回模型后做一次独立整网回归。
-整网没有目标 MFU、没有外层寻优循环，也不根据回归结果自动重新采集热点。
+这里描述 `model_hotspot.py` 的单次执行。多轮重排、组合、复采和验收由[训练总入口](../../../../agentloop-train-opt/SKILL.md)编排。
 
 ## 执行顺序
 
@@ -132,7 +132,6 @@ python3 /path/to/AgentLoop/plugins/ops/engine/training_benchmark.py \
 强制断电或 SIGKILL 无法运行清理：`state.json` 的 `APPLYING/REGRESSION` 和 `original/` 用于人工恢复，
 不要直接重复执行 finish。模型源码之外的训练产物由各启动器管理。
 
+## 选择后续任务
 
-## 单算子事务（当前执行原则）
-
-每轮从当前已保留的模型版本出发，只选一个热点算子或一个不可拆分的融合算子组。AgentLoop 不干预 CANNBot 内部每一次代码迭代；由 CANNBot 自主执行分析、改写、精度与性能测量，按其退出条件交付最佳合格实现。整网只对该实现做独立对照；无需达到固定的单算子 2×/MFU 目标，只要满足单算子交付契约且实际整网收益超过预设噪声门槛、精度不劣化即可保留。失败或无收益回滚；下一候选必须以最新保留版本重新建立基线，禁止把多个算子的收益混在一起归因。第一版不自动循环所有候选。训练配置可选 target_operator（精确候选名称；融合用 operator_routes.json 的完整 name）；不指定则选择第一个可自动调优的 Triton 候选，其余标记 DEFERRED。生成/融合任务需要明确选定，当前仍需独立集成与回归，不能走现有 Triton finish 门禁。
+训练配置可用 `target_operator` 指定精确候选名，融合使用 `operator_routes.json` 中的完整 name。未指定时选择首个可自动调优的 Triton 候选，其余标记 DEFERRED。生成与融合需单独集成回归。详见[派发与验收边界](../../../../../docs/operator-engine.md)。下一次对照使用当前保留配置，始终核对原始精度基线。

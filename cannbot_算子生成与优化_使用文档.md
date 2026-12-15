@@ -1,5 +1,6 @@
 # CANNBot 算子生成与优化插件使用手册（Triton / Ascend C）
 
+> 从训练模型开始请先看 [AgentLoop 安装与许愿](AgentLoop/README.md)和[双插件依赖指南](AgentLoop/docs/cannbot.md)。本页另列独立算子工具，训练入口无需安装这里的全部插件。
 
 适用范围：本文只介绍 CANNBot 中与算子生成、算子优化相关的 4 个插件，不代表 CANNBot 只有这 4 个插件。完整清单以 cannbot 仓的 `plugins-official/`、`plugins-community/` 目录与 `docs/community-plugins.md` 为准，该清单可能滞后于当前目录。
 
@@ -33,7 +34,7 @@
 
 | 生成算子的语言 | 生成场景 | CANNBot 插件 | 支持输入 | 支持框架 |
 | --- | --- | --- | --- | --- |
-| AscendC | A2/A3 生成 | [tilelang2ascendc-ops-generator](https://gitcode.com/cann/cannbot/tree/master/plugins-community/tilelang2ascendc-ops-generator) | triton/torch/cuda | 参考实现 Claude Code、OpenCode、Trae、Cursor、Copilot、CodeArts |
+| AscendC | A2/A3 生成 | [tilelang2ascendc-ops-generator](https://gitcode.com/cann/cannbot/tree/master/plugins-community/tilelang2ascendc-ops-generator) | triton/torch/cuda 参考实现 | Codex、Claude Code、OpenCode、Trae、Cursor、Copilot、CodeArts |
 | AscendC | A2/A3 性能优化 | - | AscendC 算子参考实现 | Claude Code、OpenCode、Trae、Cursor
 | AscendC | A2/A3 迁移 A5 | [ascendc-port-orchestrator](https://gitcode.com/cann/cannbot/tree/master/plugins-community/ascendc-port-orchestrator) | ascendc/triton/cuda 参考实现  | Claude Code、OpenCode、Cursor、Copilot
 | AscendC | A5 生成、训练反向生成 | [ascendc-port-orchestrator](https://gitcode.com/cann/cannbot/tree/master/plugins-community/ascendc-port-orchestrator) | 算子描述/数学公式/输入输出规格 | Claude Code、OpenCode、Codex、DSH、Trae
@@ -54,12 +55,12 @@
 
 | 插件 | 一键安装 | 源码安装 | 支持工具 |
 |---|---|---|---|
-| triton-op-generator | `npx @cannbot-plugin/cannbot@latest install triton-op-generator --tool claude` | `bash plugins-official/triton-op-generator/init.sh project claude` | claude / opencode / codex / trae / dsh |
-| tilelang2ascendc-ops-generator | `/plugin marketplace add https://gitcode.com/cann/cannbot-skills.git`<br>`/plugin install tilelang2ascendc-ops-generator@cannbot` | `bash init.sh project claude`（或 `global claude`） | claude / opencode / trae / cursor / copilot / codearts |
+| triton-op-generator | `npx @cannbot-plugin/cannbot@latest install triton-op-generator --tool claude` | `bash plugins-official/triton-op-generator/init.sh project claude "$PWD"` | claude / opencode / codex / trae / dsh |
+| tilelang2ascendc-ops-generator | [上游 quickstart](https://gitcode.com/cann/cannbot/blob/master/plugins-community/tilelang2ascendc-ops-generator/quickstart.md) | `bash plugins-community/tilelang2ascendc-ops-generator/init.sh project claude "$PWD"` | codex / claude / opencode / dsh / trae / cursor / copilot / codearts |
 | ops-perf-evolution | `/plugin marketplace add https://gitcode.com/cann/cannbot.git`<br>`/plugin install ops-perf-evolution@cannbot` | `bash init.sh project claude`（或 `global claude`） | claude |
 | triton-auto-evolve | 无 marketplace 入口 | `bash init.sh project claude` | claude |
 
-两个 marketplace 指向不同的仓（`cannbot-skills` 与 `cannbot`），这是上游发布现状。装不上时先确认插件实际在哪个仓。
+训练所用的两个插件均从 `cann/cannbot` 检出。`vendor/cannbot-skills` 提供共享 Skill。源码安装时明确传入训练项目路径，详见[项目安装与依赖检查](AgentLoop/docs/cannbot.md)。
 
 项目级（`project`）适合多项目并存、各自隔离配置；全局级（`global`）适合单项目长期使用。tilelang2ascendc 与 ops-perf-evolution 两种都支持，triton-op-generator 与 triton-auto-evolve 以项目级为主。
 
@@ -71,13 +72,13 @@
 | NPU | 910 / 950 PR | 910 / 950 PR | 910 / 950 PR | 同目标算子环境 |
 | Python / PyTorch | ≥3.8 / ≥2.0，加 torch_npu、triton-ascend | ≥3.8 / ≥2.0 | 无 | 无 |
 | 其它 | Node.js ≥18、jq（缺失时 hook fail-open） | tilelang-ascend | Claude Code | Claude Code |
-| 知识库 | 安装时自动克隆 cannbot-knowledge | 由 `CANNBOT_KNOWLEDGE_ROOT` 解析 | 必须手动配置，否则 exit 3 | 自带 `template/` 经验模板 |
+| 知识库 | 安装时自动克隆 cannbot-knowledge | 安装时可用 `--knowledge-root` 指定 | 必须手动配置，否则 exit 3 | 自带 `template/` 经验模板 |
 
 ### 1.3 知识库配置
 
 `triton-op-generator` 安装时自动浅克隆 cannbot-knowledge 到 `<项目>/.cannbot/dependencies/triton-op-generator/cannbot-knowledge`。离线时可用 `CANNBOT_SKIP_DEPENDENCY_REPOS=1` 跳过，此时按骨架模式运行，没有知识增强。
 
-`tilelang2ascendc-ops-generator` 的知识仓根由 `CANNBOT_KNOWLEDGE_ROOT` 或 CANNBot 的 `knowledge.env` 解析。检索走 `knowledge-query`，沉淀走 `ops-knowledge-ingest`。
+`tilelang2ascendc-ops-generator` 安装时可用 `--knowledge-root` 指定知识仓根目录，运行时检查对应环境的 `knowledge.env`。
 
 `ops-perf-evolution` 的策略 Playbook 正文托管在知识仓，未配置时直接以 exit 3 报错，不会静默跳过。配置方式任选其一：
 
@@ -461,7 +462,7 @@ PyTorch model + cases
 | Phase 4 迭代上限 | 状态变量写 `max_opt_iterations = 50`，约束表写「优化点个数 + 1」 |
 | IR 优化点编号 | `triton-latency-optimizer` 的 SKILL.md 定为 31，`AGENTS.md` 4.1 有一处写「命中点为 32（IR 分析）」 |
 | ops-perf-evolution 目录名 | 常被误称为 `ascendc-ops-perf-evolution` |
-| marketplace 源 | tilelang2ascendc 用 `cannbot-skills` 仓，ops-perf-evolution 用 `cannbot` 仓 |
+| 训练插件源码 | `cann/cannbot` 下的 `plugins-official/triton-op-generator` 与 `plugins-community/tilelang2ascendc-ops-generator` |
 
 ## 附录：四个插件速查
 

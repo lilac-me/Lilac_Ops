@@ -38,9 +38,11 @@ CANN 后端没有显式 Triton 时优先考虑 Ascend C，但不能把任何 NPU
 ## CANNBot 上游入口
 
 - Triton：[cannbot/plugins-official/triton-op-generator](https://gitcode.com/cann/cannbot/tree/master/plugins-official/triton-op-generator)。
-- Ascend C：[cannbot-skills/plugins-community/tilelang2ascendc-ops-generator/quickstart.md](https://gitcode.com/cann/cannbot-skills/blob/master/plugins-community/tilelang2ascendc-ops-generator/quickstart.md)。公开 quickstart 记录简单算子直接开发、复杂算子 TileLang 设计表达再转译 Ascend C；生成语言为 Ascend C，不是 TileLang。
-- 两个插件均需实际安装到目标 Agent 环境，社区插件的支持工具、CANN 与 TileLang 版本遵从当前上游 quickstart。Claude Code 可按该 quickstart 安装 tilelang2ascendc-ops-generator@cannbot。不要将 Triton vendor 安装成功等同于 Ascend C 插件安装成功。
+- Ascend C：[tilelang2ascendc-ops-generator](https://gitcode.com/cann/cannbot/blob/master/plugins-community/tilelang2ascendc-ops-generator/quickstart.md)。支持简单算子直接开发和复杂算子经 TileLang 设计再转译 Ascend C。
+- 按[训练项目依赖指南](../../../../../docs/cannbot.md)检查实际 Agent 与 NPU 环境。
 
-## 本版执行边界
+## 单次引擎执行边界
 
-分析输出 analysis/operator_routes.json；报告同时展示目标、插件及状态。Ascend C 单算子和同语言融合生成独立 generation_requests/task_*/request.json + prompt.txt，由已安装对应插件的 Agent 按提示执行。默认需人工核定 reference/数据流，不自动执行这些生成任务，不写模型仓，不复用原 Triton 单文件补丁契约。已有已确认 Triton 单算子继续原 tune/finish 闭环。旧配置保留旧的 strong+source_map 路径以兼容历史用例；推荐统一 training 配置，以启用更严格的来源判定。Ascend C 多文件工程、融合图级替换以及前反向注册的独立集成门禁仍需实现，现阶段不得将 generation_requests 当成已集成结果。
+`analysis/operator_routes.json` 记录目标、插件及状态。Ascend C 单算子和同语言融合可生成 `generation_requests/task_*/request.json` 与 `prompt.txt`。核对 reference、真实调用和数据流后，由已安装插件的 Agent 或[独立派发器](../../../../../docs/operator-engine.md)执行。生成请求和 CLI 退出都不能证明已集成。多文件工程、图级融合替换和前反向注册需独立验证与整网回归。
+
+已确认的 Triton 单文件实现沿用 tune/finish。旧配置保留 strong + source_map 路径，推荐统一 training 配置启用更严格的来源判定。

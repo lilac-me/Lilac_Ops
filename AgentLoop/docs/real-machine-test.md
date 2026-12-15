@@ -1,107 +1,44 @@
-# AgentLoop 训练算子优化实机教程
+# 从训练任务到可复现实验
 
-本页演示单个算子的接入和排障。首次体验整网调优请先读[训练总入口快速开始](../README.md#快速开始)。
+[安装与许愿](../README.md) · [CANNBot 依赖](cannbot.md) · [验收标准](e2e-acceptance.md) · [仅排查单个算子](operator-engine.md)
 
-分支：agentloop-train-opt-lite。测试对象：已可运行的 Megatron 或 FSDP/FSDP2 模型。
+## 第一次交给 Agent
 
-## 0. 实机测试目标
+在已注册 Skill 的训练项目开新会话。先确认 Agent 可读取启动脚本或访问 trial。也可以先让它检查接入条件，不占用设备。
 
-第一轮只验证算子优化 P0 链路，不同时修改并行、量化、池化、PD、集群等系统策略。建议每个框架先选择一个已能正常运行的模型、一个有真实源码的热点 Triton 算子，再逐步验证 Ascend C/CANN 原生热点、Vector 融合及 MatMul 优化。先用少量可复现负载打通流程，再扩大范围。
+> 使用 agentloop-train-opt，检查〈trial 或启动脚本〉能否做真实训练调优。列出生效的模型、权重、数据、长度、全局批次、并行布局、精度约束、可用插件和缺失权限。只读检查，不提交作业。
 
-开始前确认：
-- 独占或空闲 NPU、可运行的原模型/权重与数据、已知有效的启动脚本、稳定的 CANN/torch/torch_npu 及实际框架版本。
-- 当前 Agent（Claude Code / Codex / OpenCode）可正常运行；在同一项目/Agent 环境已按 CANNBot 上游文档安装 triton-op-generator 与 tilelang2ascendc-ops-generator。AgentLoop init 仅注册本地 Skill，不代装 CANNBot。
-- 在独立测试项目或 worktree 操作，保留原始源码、版本、配置和 checkpoint；不要修改生产服务或覆盖共同输入。
-- 网络、SSH、模型与输出目录实际可访问；日志中不要记录密码、Token 等凭据。
+核对后直接用[完整许愿示例](../README.md#怎么许愿)。已有明确授权和完整输入时可以跳过只读检查。平台登录、作业配额、挂载和网络由实际环境提供。执行器须能查状态、读各 rank 日志、导出产物和回收本次资源。
 
-检查环境（在实际训练或推理环境内执行）：
+## 一轮怎样运行
 
-```bash
-npu-smi info
-python3 -c 'import torch, torch_npu; print(torch.__version__); print(torch_npu.__version__); print(torch.npu.is_available())'
-git status --short
-```
-
-CANNBot 上游入口：[Triton](https://gitcode.com/cann/cannbot/tree/master/plugins-official/triton-op-generator)、[Ascend C](https://gitcode.com/cann/cannbot-skills/blob/master/plugins-community/tilelang2ascendc-ops-generator/quickstart.md)。按实际 checkout 的 init.sh --help 核对安装命令；不猜测上游 CLI 参数。确认 Agent 能发现插件及需要的 Skill；Triton 训练自动集成还需要实际 latency optimizer Index.md。
-
-## 1. 初始化（推荐）
-
-```bash
-git clone --single-branch -b agentloop-train-opt-lite https://github.com/lilac-me/Lilac_Ops.git AgentLoop-Train
-cd AgentLoop-Train/AgentLoop
-bash scripts/test_init.sh
-bash init.sh project claude /path/to/model
-cd /path/to/model
-claude
-```
-
-Codex / OpenCode 将 claude 替换为 codex / opencode。/path/to/model 替换为实际训练代码仓（不是权重目录）。启动 Agent 前先装好两个 CANNBot 插件。若现有项目 CANNBot 安装已完整，直接复用，不重复下载。
-
-在 Agent 中输入以下任务（替换真实路径和后端）：
-
-> 使用 agentloop-train-opt。训练后端为 FSDP（或 Megatron），使用当前项目的 bash scripts/train.sh 启动。先确认真实训练参数、原始 checkpoint、数据和设备；采集 Level1 + PipeUtilization + record_shapes 的 Profiling，默认运行 20 个完整 Step，前 10 个训练预热，第 11 个 profiler 预热，第 12–14 个采集。只选择一个真实源码明确的热点 Triton 算子做第一次优化；按原实现语言调用 CANNBot，验证单算子前反向精度和真实性能，合格后回接训练并对比 Step Time、Loss、Throughput；失败回滚。将结果及日志留在本轮独立目录。先展示实际参数和当前缺失项，禁止伪造数据。
-
-## 2. 训练采集与对照
-
-| 阶段 | 默认窗口 | 说明 |
-| --- | --- | --- |
-| Profiling | 20 步；12–14 active | Level1/Text/PipeUtilization、CPU+NPU、record_shapes=True、with_stack=True |
-| Baseline | 20 步；11–20 统计 | 关闭 profiler，使用真实 step wall time |
-| CANNBot | 独立算子任务 | 整网训练已退出并释放资源 |
-| Regression | 20 步；11–20 统计 | 相同 checkpoint、数据、seed、精度、拓扑、实际 tokens |
-
-固定窗口不代表一定稳态，JIT/编译较慢时扩大预热及 max_steps。FSDP Hook 在完整 optimizer iteration 结束调用一次，不能每个 microbatch 调用。Megatron native 用实际训练脚本消费 AGENTLOOP 环境变量。详细接入：[training-backend.md](../skills/ops-skills/triton/profile-driven-triton-opt/docs/training-backend.md)。
-
-采集通过门禁后，检查 kernel_details.csv、step_trace_time.csv、trace_view.json、profile_contract.json 及 candidates/opportunities/operator_routes。若缺 shape/dtype、流水或时间线字段，先修采集，不继续优化。
-
-## 3. 手动排障入口（通常由 Agent 执行）
-
-以下从 AgentLoop 根执行，先复制对应模板到模型项目，并填写绝对路径、真实训练 argv、workload、source_map、实际 latency_index 和需要的 tune_command。旧 config 与新 training 配置不可混用。模板位于 skills/ops-skills/triton/profile-driven-triton-opt/docs/model-pass.{fsdp,megatron}.example.json。
-
-```bash
-python3 plugins/ops/engine/model_hotspot.py prepare \
-  --config /path/to/model-pass.json --out ./outputs
-```
-
-prepare 完成后记录打印的 RUN_DIR。核对 operators/op_*/request.json、prompt.txt，原始 Triton 算子由当前 Agent 调用对应 CANNBot verifier/optimizer；配置实际 tune_command 后也可运行：
-
-```bash
-python3 plugins/ops/engine/model_hotspot.py tune --run /path/to/RUN_DIR
-python3 plugins/ops/engine/model_hotspot.py finish --run /path/to/RUN_DIR
-```
-
-finish 只接受符合原有 Triton 单文件契约的真实收益补丁，并重新训练进行整网回归。不能把失败任务或仅 CLI 成功当成优化完成。
-
-Ascend C/CANN native 与融合任务位于 generation_requests/task_*/；先人工核对真实 reference、源码、数据依赖，按 prompt 调用对应 CANNBot 插件。若已配置实际 Agent CLI，亦可运行：
-```bash
-python3 plugins/ops/engine/dispatch_operator_tasks.py \
-  --run /path/to/RUN_DIR --config /path/to/cannbot-cli.json --task task_000
-```
-CLI 配置见 README 的双插件执行入口。当前 Ascend C 和融合的自动工程集成门禁未完成：可先实测独立算子，接回隔离模型后手工运行同 workload 回归；不得用旧 finish 契约硬套，也不得宣称自动完成。
-
-## 4. 首轮验收与记录
-
-| 项目 | 通过条件 |
+| 阶段 | Agent 要确认的事实 |
 | --- | --- |
-| 安装 | init smoke 通过；Agent 可发现入口与实际 CANNBot plugins |
-| 采集 | 指定 rank 的真实 Level1 产物通过门禁 |
-| 路由 | 真实 Triton / Ascend C 路径证据明确 |
-| 算子 | 真实 shape、dtype、stride、前反向精度通过，原实现作为性能分母 |
-| MatMul | 同形态 FLOPs/latency/峰值口径；流水占比不是 MFU |
-| 融合 | 真实生产者消费者、外部消费者、alias、autograd 等合法；原序列性能对照 |
-| 整网 | 相同采样窗口、loss 容差、step time 非退化；有实际 token 时报告吞吐 |
-| 失败 | 日志、证据及源码回滚可查 |
+| 固定输入 | 原始权重、优化器与随机状态、真实数据顺序、训练版本、全局批次、有效 token、精度上限、目标、预算和退出条件。图文任务验证真实解码、图像与 patch 负载 |
+| 跑通更新 | 覆盖加载、前反向、首次更新及更新后下一步，记录各 rank 峰值。OOM 先保留首次失败分配、rank 与阶段，恢复容量再做基线 |
+| 建立对照 | 同一配置两次独立冷启动做 A/A。最少切分起步，先用 offload、分块等测容量和额外搬运，再单轴对照 EP、SP 等。核对实际 mesh、分片形状、梯度缩放及全局工作量 |
+| 采集和分派 | 每个就绪布局采集并扫描计算、通信和 Free。按 shape 归并算子族，关联 Host 父算子，分开看通信总量和未掩盖时间。自动选择有证据的领域与算子路线 |
+| 组合与复测 | 从已保留配置出发，检查补丁命中和回退。复采后再次检查计算。对相容改动做组合对照，超界回滚并定位首个分叉，未达目标时继续检查剩余候选 |
+| 收尾 | 核对完整原生采集、独立 A/B、原始精度、显存与资源。交付可读启动命令、可还原配置、版本、补丁、作业标识、逐步指标、结论和未完成原因 |
 
-保留本轮 profile、baseline、operators、generation_requests、regression、model_report.md/json（实际生成的才记录）。建议第一天先验证一个 Triton 热点完整闭环，再拓展其他候选。已知限制：测试代码尚未执行实机验证，自动源码提取、Ascend C 多文件及融合自动集成仍待补齐；不是全自动验收完成版。
+**全局序列长度由任务输入。** 例如 `64K` 表示 65536 个 token。先核对框架解析结果。固定长度下，单卡张量元素数还会受 microbatch 与 SP 影响。变长 packing 使用实际分段与有效 token。每个长度独立建目录、验容量、建基线和复测。历史配置只在工作量可比时作为参照。
 
+## 采集与计时分开
 
-## 端到端收益硬门禁
+在完整 optimizer 更新边界推进计数。举例，若预热 10 步已经稳定，可用第 11 到 20 步作为连续无 profiler 计时窗口，第 21 步 profiler 预热，第 22 步采集一个完整更新。编译或数据预热更长时，在开始对照前调整窗口。窗口按项目冻结。
 
-单算子收益不是交付目标；只有同真实 workload 下整网主指标出现超过噪声且达到预设最低门槛的正收益，精度及保护指标同时通过，才计入有效优化。无整网收益、退化或未验证均不得作为优化成功交付。详见 [端到端收益验收](e2e-acceptance.md)。
+按[原生采集协议](../skills/agentloop-train-profiling/references/native-profile.md)启用 CPU + NPU、Level1、PipeUtilization、`record_shapes=True`，保留 DB 和文本导出。需要 Host 堆栈或接 CANNBot 契约时开启 `with_stack=True`。等解析完成后按采集 rank 归档整个 `ASCEND_PROFILER_OUTPUT/`，含原始 `trace_view.json`、DB、CSV 等。导入完整目录查看，用 DB 核查设备 shape、dtype 和 PMU。仅有时间线时注明缺失项，先补采再作依赖这些字段的判断。
 
+## 换模型、接平台或恢复
 
-## 单算子事务（当前执行原则）
+以下是 Agent 的执行接口。一般使用者提供训练入口即可。Agent 依据[适配器协议](../skills/agentloop-train-opt/references/adapter.md)和[精度协议](../skills/agentloop-train-opt/references/closed-loop.md)准备参数。在 AgentLoop 根目录运行，`policy` 指向策略对象 JSON，`work` 为本次实验目录，`starts` 为冷启动次数预算，含重复对照与失败尝试。时限任务另设截止时间、单次保守时长和回收余量。
 
-每轮从当前已保留的模型版本出发，只选一个热点算子或一个不可拆分的融合算子组。AgentLoop 不干预 CANNBot 内部每一次代码迭代；由 CANNBot 自主执行分析、改写、精度与性能测量，按其退出条件交付最佳合格实现。整网只对该实现做独立对照；无需达到固定的单算子 2×/MFU 目标，只要满足单算子交付契约且实际整网收益超过预设噪声门槛、精度不劣化即可保留。失败或无收益回滚；下一候选必须以最新保留版本重新建立基线，禁止把多个算子的收益混在一起归因。第一版不自动循环所有候选。训练配置可选 target_operator（精确候选名称；融合用 operator_routes.json 的完整 name）；不指定则选择第一个可自动调优的 Triton 候选，其余标记 DEFERRED。生成/融合任务需要明确选定，当前仍需独立集成与回归，不能走现有 Triton finish 门禁。
+```bash
+python3 skills/agentloop-train-opt/scripts/run_loop.py "$work" \
+  --policy "$policy" --budget "$starts" --seq-length "$SEQ_LENGTH"
+```
 
-调用 CANNBot 前必须按 [优化总原则 Skill](../skills/agentloop-optimization-principles/SKILL.md) 写本轮 optimization-decision.md（[模板](../skills/agentloop-optimization-principles/references/decision-record.md)），核定实际关键路径、收益预告和唯一算子。没有关键路径证据，先做诊断或记录不确定性；不要直接取累计 kernel 耗时最大的算子。
+- `--seq-length` 接受整数或 K 后缀，也可在策略里给整数 `sequence_length`。两处同时给值必须一致。若从历史快版开始，用 `--original "$original_run"` 绑定最初数值基线。
+- 脚本负责本地决策。退出码 3 表示有待执行请求。Agent 按请求执行 measure、layout、compute、propose、verify 或 resources，将结果原子写入指定文件，再运行原命令。项目已有执行器时在末尾追加 `--adapter python3 /path/to/project_adapter.py`。脚本本身不申请设备。
+- 恢复先按请求编号和作业 ID 查远端，接回已提交动作。保持实验目录、策略与预算一致。超时先核实作业状态，防止重提。变更输入和策略时另建目录。
+- 退出码 2 时查看 summary 和 gate，区分未达标、证据不足和预算耗尽。退出码 0 后仍核查保留项、资源与发布结论。用[验收标准](e2e-acceptance.md)解释每一项结果。
