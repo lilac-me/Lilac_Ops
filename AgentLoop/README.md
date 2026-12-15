@@ -2,32 +2,38 @@
 
 本分支是独立的大模型训练系统优化工程，支持 Megatron 与 FSDP/FSDP2（不绑定具体 FSDP 框架）。训练调优走一个总入口，按六个领域执行。
 
-## 快速开始（推荐）
+## 快速开始
 
-**优化总原则：** [agentloop-optimization-principles](skills/agentloop-optimization-principles/SKILL.md)。init 自动注册该上层 Skill；主入口自动遵循，用户无需单独调用。先判断实际关键路径与整网收益预告，再选择可归因的优化单元，按整网实测收益与精度保留或回滚。[决策记录模板](skills/agentloop-optimization-principles/references/decision-record.md)。
-
-换模型时由 Agent 按[通用执行协议](skills/agentloop-train-opt/references/adapter.md)操作。先校准 A/A，再用自动组合、失败拆分、复采和重复对照决定是否采纳。执行记录支持中断恢复。用户可给绝对目标，模型专属配置仅在案例中使用。
-
-实机测试步骤及排障：[实机测试教程](docs/real-machine-test.md)。
-
-和 CANNBot 一样采用项目级 init + Agent 对话入口。默认 Claude Code，支持 Codex、OpenCode 的项目 Skill 目录。不修改全局配置，不覆盖项目已有同名 Skill，不自动拉取 CANNBot 或安装 NPU 环境。
+在**训练代码仓根目录**运行以下命令。这里用 Codex 举例。使用 Claude Code 或 OpenCode 时，将 `codex` 换成 `claude` 或 `opencode`。
 
 ```bash
-# 在已经具备 CANNBot 依赖的模型项目中执行
-cd /path/to/training-project
-bash /path/to/ops/AgentLoop/init.sh project claude
-# 或指定项目目录：
-# bash /path/to/ops/AgentLoop/init.sh project codex /path/to/model
-claude
+git clone --single-branch --branch agentloop-train-opt-lite https://github.com/lilac-me/Lilac_Ops.git ../AgentLoop-Train
+bash ../AgentLoop-Train/AgentLoop/init.sh project codex "$PWD"
 ```
 
-在 Agent 中输入：
+如果已有该分支的本地副本，直接用它的 `AgentLoop/init.sh` 执行第二步。初始化会创建项目级符号链接，保留原仓库目录，遇到同名冲突会停止。随后在训练项目里新开 Agent 会话，调用 `agentloop-train-opt`。
 
-> 使用 agentloop-train-opt，先用真实更新确认显存可行，联合选择并行布局，再按该布局量化计算、通信和 Free，自动执行算子与系统优化、复采并报告整网收益。
+### 第一次体验
 
-Agent 负责按 Skill 编排内部脚本；用户无需手工拼接多个 Python 命令。实际启动参数、真实源码与 NPU 环境不能猜测。双插件仍需在相同 Agent 环境中提前按上游方式安装；init 仅提示项目本地依赖检测结果，不能验证 marketplace/global 安装或 NPU 可用性。现有 Triton 训练链路需要真实 latency Index.md（配置 latency_index）。当前 Ascend C 与融合的自动集成仍未闭合，不承诺一句话已能全自动完成所有优化。高级 Python 入口保留用于调试。
+把下面的尖括号内容替换为实际值。启动脚本或 trial 已给出权重、数据和配置时，可以直接引用。无需提供热点或预选并行方案。
 
-初始化脚本的本地 smoke test：`bash scripts/test_init.sh`。
+> 使用 agentloop-train-opt，从〈训练启动命令或可访问的 trial〉开始，使用真实权重和数据，序列长度〈全局 token 数或 K 后缀〉，资源〈卡型、卡数和可用时长〉，目标〈提升有效吞吐或指定步时〉。守住〈项目精度和显存约束〉。先验证显存和真实更新，再从简单可行的布局出发，检查卸载和分块。定量分析计算、通信总耗时、未掩盖通信和 Free，自动选择领域 Skill，复扫计算热点，组合优化并验收。交付可读启动命令、完整原生采集目录、逐步精度和可复现的对照结果。
+
+只想试诊断时，提供已有的完整 `ASCEND_PROFILER_OUTPUT` 路径并说明“仅分析，不启动训练”。没有实际复测时只报告诊断证据和待验证项。全流程需要 Agent 能访问训练代码、设备或作业平台、权重和数据。平台登录和资源授权由各自的环境提供。不要把凭证写进提示词、脚本或提交记录。
+
+### 检查安装
+
+在 AgentLoop 目录执行下面的离线检查。它们使用临时目录和测试数据，不启动 NPU 任务。
+
+```bash
+bash scripts/test_init.sh
+python3 -B -m unittest discover -s skills/agentloop-train-opt/tests
+python3 -B -m unittest discover -s skills/agentloop-train-profiling/tests
+```
+
+`init.sh` 注册总入口、[优化总原则](skills/agentloop-optimization-principles/SKILL.md)、六个领域和三个本地算子 Skill。它只检查项目内的 CANNBot 线索。需要生成或调优算子时，按[实机教程](docs/real-machine-test.md)核对 Triton 和 Ascend C 插件及其依赖。Triton 自动集成需要真实的 latency Index.md。Ascend C 和融合的自动集成仍需逐项核实。后文的 `install.sh` 和单批命令面向算子依赖安装与排障。
+
+换模型时由 Agent 按[通用执行协议](skills/agentloop-train-opt/references/adapter.md)接入。每个长度独立建立基准，先做同配置重复对照，再做组合、拆分与复测。中断后可恢复。模型专属参数只供复核相同场景。
 
 ## 编排与领域入口
 

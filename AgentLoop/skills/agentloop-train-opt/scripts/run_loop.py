@@ -375,13 +375,15 @@ def main():
     args = parser.parse_args()
 
     def invoke(req):
-        req["search"] = hashlib.sha256(str(args.directory.resolve()).encode()).hexdigest()[:16]
         if not args.adapter:
             print(json.dumps(dict(status="ACTION_REQUIRED", action=req["action"],
                                   request=str(args.directory / (req["id"] + ".request.json")),
                                   result=str(args.directory / (req["id"] + ".result.json")))))
             raise SystemExit(3)
-        result = subprocess.run(args.adapter, input=json.dumps(req), capture_output=True,
+        # The layout action already uses search for its structured search protocol.
+        payload = dict(req, search_id=hashlib.sha256(str(args.directory.resolve()).encode()).hexdigest()[:16])
+        payload.setdefault("search", payload["search_id"])  # legacy non-layout adapters
+        result = subprocess.run(args.adapter, input=json.dumps(payload), capture_output=True,
                                 text=True, check=True)
         return json.loads(result.stdout)
 

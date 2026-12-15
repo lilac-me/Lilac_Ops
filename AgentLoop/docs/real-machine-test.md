@@ -1,5 +1,7 @@
 # AgentLoop 训练算子优化实机教程
 
+本页演示单个算子的接入和排障。首次体验整网调优请先读[训练总入口快速开始](../README.md#快速开始)。
+
 分支：agentloop-train-opt-lite。测试对象：已可运行的 Megatron 或 FSDP/FSDP2 模型。
 
 ## 0. 实机测试目标
@@ -25,7 +27,7 @@ CANNBot 上游入口：[Triton](https://gitcode.com/cann/cannbot/tree/master/plu
 ## 1. 初始化（推荐）
 
 ```bash
-git clone --single-branch -b agentloop-train-opt-lite https://github.com/lilac-me/ops.git AgentLoop-Train
+git clone --single-branch -b agentloop-train-opt-lite https://github.com/lilac-me/Lilac_Ops.git AgentLoop-Train
 cd AgentLoop-Train/AgentLoop
 bash scripts/test_init.sh
 bash init.sh project claude /path/to/model
