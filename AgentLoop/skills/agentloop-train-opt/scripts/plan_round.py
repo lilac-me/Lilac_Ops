@@ -91,6 +91,32 @@ def communication_order(rows):
             for k in ("event_ms", "event_ms_without_compute", "p95_ms", "max_ms", "tail_minus_head_ms")}
 
 
+def compute_order(rows):
+    """Independent coverage of busy, exposed and backward work, without name filters."""
+    def order(metric):
+        values = {}
+        for i, row in enumerate(rows):
+            v = metric(row)
+            if v is not None:
+                if not math.isfinite(v) or v < 0:
+                    raise ValueError("invalid compute duration")
+                if v:
+                    values[i] = v
+        return sorted(values, key=values.get, reverse=True)
+
+    def backward(row):
+        # Host groups may overlap. Rank by the largest group, never add their times.
+        groups = (row["hosts"] or {}).get("groups", [])
+        return max((g.get("union_ms", g.get("union_ms_without_communication", 0))
+                    for g in groups if g.get("backward_context")), default=0)
+
+    queues = dict(union_ms=order(lambda x: x["union_ms"] if x["union_ms"] is not None else x["event_ms"]),
+                  outside_comm_ms=order(lambda x: x["outside_comm_ms"]),
+                  backward_ms=order(backward))
+    queues["review"] = list(dict.fromkeys(i for indices in queues.values() for i in indices[:5]))
+    return queues
+
+
 def plan(scan, ledger):
     if scan.get("scan_coverage", {}).get("truncated"):
         raise ValueError("preview only: rescan without --limit")
@@ -124,6 +150,7 @@ def plan(scan, ledger):
                      all_launches=scan.get("gap_next_launch", {"0.1–1 ms": scan["medium_gap_next_launch"]})),
         "memory": dict(check="peak reserved, driver samples, offload and prefetch across ranks"),
     }
+    order = compute_order(domains["compute"])
     state = ledger.get("status", "NEW")
     actions = {
         "NEW": "ESTABLISH_AA",
@@ -134,6 +161,7 @@ def plan(scan, ledger):
         "ACCURACY_FAILED": "ROLLBACK_AND_BISECT",
         "MEMORY_FAILED": "ROLLBACK_AND_REPLAN_MEMORY",
         "SCREEN_ONLY": "RESCAN_AND_REPEAT",
+        "DIAGNOSTIC_ONLY": "REPLAN_WITH_RELEASE_BLOCKED",
         "TARGET_MISSED": "REPLAN_FROM_BEST_EVIDENCE",
         "NO_E2E_GAIN": "ROLLBACK_AND_TRY_NEXT",
         "BOUNDED_GAIN": "RESCAN_RETAINED",
@@ -153,12 +181,18 @@ def plan(scan, ledger):
     if ledger.get("budget_exhausted"):
         action = "STOP_WITH_PENDING"
     elif state == "BOUNDED_GAIN" and ledger.get("rescan_complete") is True and not pending:
-        action = "NEXT_ROUND" if ledger.get("remaining") is not False else "DONE"
+        if compute and not order["review"]:
+            action = "NEEDS_COMPUTE_SCAN"
+        elif order["review"] and decisions["compute"]["state"] != "tested":
+            action = "REVIEW_COMPUTE"
+        else:
+            action = "NEXT_ROUND" if ledger.get("remaining") is not False else "DONE"
     contrast = ledger.get("contrast")
     if (state == "ACCURACY_FAILED" and contrast and contrast.get("mesh_changed")
             and not ledger.get("budget_exhausted")):
         action = contrast["check"]
     return dict(domains=domains, action=action, pending=pending, decisions=decisions, contrast=contrast,
+                compute_order=order,
                 communication_order=communication_order(comms), worklist=dispatch(domains))
 
 

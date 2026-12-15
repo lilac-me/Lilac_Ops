@@ -6,9 +6,10 @@ import subprocess
 import time
 from pathlib import Path
 
-from candidates import choose
+from layout import assess
+from compute_review import review, combine, missing_dispatch
 from plan_round import compare, plan
-from training_gate import evaluate, require, check_run, check_policy
+from training_gate import evaluate, require, check_run, check_policy, config as run_config
 
 
 def write(path, obj):
@@ -28,6 +29,28 @@ def requested_streams(proposal, ids):
                 "stream_kernels must list exact device kernel names")
         result.update(kernels)
     return sorted(result)
+
+
+def diagnostic_state(verdict, policy, original, controls, candidates):
+    """Never promote a search blocked by historical A0 memory. Keep the raw gate intact."""
+    limit = policy["hbm_limit_mib"]
+    if (verdict["status"] != "MEMORY_FAILED" or original["hbm_max_mib"] <= limit
+            or any(r["hbm_max_mib"] > limit for r in controls + candidates)):
+        return verdict
+    if any(r["run_tag"] == original["run_tag"] for r in controls + candidates):
+        raise ValueError("original tag reused for different evidence")
+    for key, status in (("aa", "BASELINE_UNSTABLE"), ("original_controls", "REFERENCE_DRIFT"),
+                        ("original_candidates", "ACCURACY_FAILED"), ("ab", "ACCURACY_FAILED")):
+        if any(v["failed_steps"] for d in verdict[key] for v in d.values()):
+            return dict(verdict, status=status)
+    if any(r["max_peak_reserved_bytes"] - original["max_peak_reserved_bytes"] > policy["reserved_delta"]
+           for r in controls):
+        return verdict
+    if candidates:
+        require(run_config(controls[0]) != run_config(candidates[0]), "no effective config change")
+        if verdict["contrast"]["max_reserved_delta_bytes"] > policy["reserved_delta"]:
+            return verdict
+    return dict(verdict, status="DIAGNOSTIC_ONLY" if candidates else "CONTROL_READY")
 
 
 def run(directory, policy, budget, adapter, original=None):
@@ -76,79 +99,152 @@ def run(directory, policy, budget, adapter, original=None):
             return True
         return time.time() + policy["cold_start_seconds"] + policy["cleanup_seconds"] <= deadline
 
-    def measure(config, capture):
-        nonlocal used
+    def measure(config, capture, phase="trial"):
+        nonlocal used, original
         require(used < budget, "budget exhausted")
-        obj = call("measure", config=config, capture=capture)
+        obj = call("measure", config=config, capture=capture, phase=phase,
+                   hbm_limit_mib=policy["hbm_limit_mib"])
         used += 1
+        if "oom" in obj:
+            failure = obj["oom"]
+            rank = failure.get("rank")
+            require("run" not in obj and type(rank) is int and 0 <= rank < policy["world_size"]
+                    and failure.get("phase") and failure.get("evidence"), "invalid OOM evidence")
+            failures.append(dict(request=history[-1], config=config, oom=failure))
+            return None
         record = obj["run"]
         check_run(record, policy)
         require(record["run_tag"] not in seen, "run reused")
         seen.add(record["run_tag"])
+        if phase == "capacity" and original is None:
+            original = record
+        if phase == "capacity" and record["hbm_max_mib"] > policy["hbm_limit_mib"]:
+            failures.append(dict(request=history[-1], config=config, hbm_max_mib=record["hbm_max_mib"]))
+            return None
         if capture:
             require(obj.get("archive_verified") is True, "missing verified native archive")
             plan(obj["scan"], {})
         return obj
 
     def finish(reason):
-        result = dict(status=reason, retained=kept, starts=used, history=history,
-                      trials=trials, original=original["run_tag"] if original else None,
+        retained = kept if any(t["status"] == "BOUNDED_GAIN" for t in trials) else {}
+        result = dict(status=reason, retained=retained, starts=used, history=history,
+                      capacity_failures=failures, layouts=layouts, control_config=kept,
+                      trials=trials, compute_reviews=audits, original=original["run_tag"] if original else None,
                       control=controls[0]["run_tag"] if controls else None)
         if state:
             result["last_gate"] = state["status"]
+            result["release_gate"] = last_gate
+            if original["hbm_max_mib"] > policy["hbm_limit_mib"]:
+                result["release_blocked"] = "ORIGINAL_HBM"
             result["next_action"] = plan(baseline["scan"], state)["action"]
         write(directory / "summary.json", result)
         return result
 
     def check(candidates, evidence=None):
+        nonlocal last_gate
         verdict = evaluate(policy, controls, candidates, evidence or {}, original)
         write(directory / f"gate-{used:04d}.json", verdict)
-        return verdict
+        last_gate = verdict["status"]
+        return diagnostic_state(verdict, policy, original, controls, candidates)
 
+    def inspect_compute(queue, tag, config):
+        if tag not in audits:
+            audit = review(call, queue, tag, config, budget-used, trials)
+            if queue["compute_order"]["review"]:
+                audit["request"] = history[-1]
+            audits[tag] = audit
+        return audits[tag]
+
+    failures, layouts = [], {}
+    audits, last_gate = {}, None
     history, trials, seen = [], [], set()
     kept, used = {}, 0
     state, controls = {}, []
-    if not can_start():
-        return finish("TIME_BUDGET")
-    baseline = measure(kept, True)
-    if original is None:
-        original = baseline["run"]
-    controls.append(baseline["run"])
-    if not can_start():
-        return finish("TIME_BUDGET")
-    controls.append(measure(kept, False)["run"])
+    # The first timed control doubles as the capacity probe. Never repeat a known OOM for A/A.
+    while len(controls) < 2:
+        if used >= budget:
+            return finish("BUDGET_EXHAUSTED")
+        if not can_start():
+            return finish("TIME_BUDGET")
+        obj = measure(kept, not controls, phase="capacity")
+        if obj is None:
+            controls = []
+            recovery = assess(call, kept, failures, trials, budget-used, policy)
+            if recovery["status"] == "blocked":
+                return finish("MEMORY_FAILED")
+            kept = recovery["config"]
+            require(all(f["config"] != kept for f in failures), "repeating unsafe control")
+            continue
+        if not controls:
+            baseline = obj
+        controls.append(obj["run"])
     state = check([])
     if state["status"] != "CONTROL_READY":
         return finish(state["status"])
     attempted = set()
     diagnostic = None
-    while used < budget:
-        if len(attempted) >= budget:
-            return finish("PROPOSAL_LIMIT")
+    source_run = baseline["run"]
+    while True:
         queue = plan(baseline["scan"], state)
         queue["control"] = {k: baseline["run"][k] for k in
                             ("run_tag", "mean_complete_step_ms", "hbm_max_mib", "max_peak_reserved_bytes")}
         queue["control"]["headroom_to_limit_mib"] = policy["hbm_limit_mib"] - baseline["run"]["hbm_max_mib"]
-        if diagnostic and state["status"] == "TARGET_MISSED":
+        if diagnostic:
             queue["diagnostic"] = diagnostic
-        proposal = call("propose", queue=queue, retained=kept, trials=trials, remaining=budget-used)
-        ledger = dict(state, decisions=proposal["decisions"])
-        require(not plan(baseline["scan"], ledger)["pending"], "unresolved domains")
-        if proposal.get("exhausted") is True:
-            return finish("EXHAUSTED")
-        ids = []
-        if "units" in proposal:
-            selected = choose(proposal["units"], kept, trials)
-            if not selected:
+        tag = diagnostic["run_tag"] if diagnostic else baseline["run"]["run_tag"]
+        source = diagnostic["config"] if diagnostic else kept
+        if tag not in layouts:
+            layout = assess(call, source, failures, trials, budget-used, policy, source_run, diagnostic or queue)
+            if layout["status"] == "blocked":
+                layouts[tag] = layout
+                return finish("LAYOUT_BLOCKED")
+            if layout["status"] == "ready":
+                layouts[tag] = layout
+        else:
+            layout = layouts[tag]
+        queue["layout"] = layout
+        # A layout experiment is isolated. Its new profile, not the old operator list,
+        # supplies compute shapes once workload, accuracy and actual dispatch are checked.
+        if layout["status"] == "trial":
+            if used >= budget:
+                return finish("BUDGET_EXHAUSTED")
+            proposal, ids = layout, []
+            audit = dict(units=[], request=None)
+        else:
+            audit = inspect_compute(diagnostic or queue, tag, source)
+            queue["compute_review"] = audit
+            queue["release_gate"] = last_gate
+            if audit["missing_scan"]:
+                return finish("NEEDS_COMPUTE_SCAN")
+            if used >= budget:
+                if audit["blocked"] or audit["units"]:
+                    return finish("BUDGET_EXHAUSTED")
+                return finish("BOUNDED_GAIN" if state["accepted"] else "BUDGET_EXHAUSTED")
+            if len(attempted) >= budget:
+                return finish("PROPOSAL_LIMIT")
+            proposal = call("propose", queue=queue, retained=kept, base_config=source,
+                            trials=trials, remaining=budget-used)
+            decisions = dict(proposal["decisions"])
+            decisions["compute"] = dict(state="tested" if not audit["blocked"] else "deferred",
+                                        reason="profile review", evidence=audit["request"] or tag)
+            ledger = dict(state, decisions=decisions)
+            require(not plan(baseline["scan"], ledger)["pending"], "unresolved domains")
+            exhausted = proposal.get("exhausted") is True
+            proposal, ids = combine(proposal, audit, source, trials)
+            if proposal is None:
+                if exhausted and not audit["blocked"] and state["status"] != "NOT_VERIFIED":
+                    return finish("EXHAUSTED")
                 return finish("NEEDS_NEW_EVIDENCE")
-            ids = selected["units"]
-            proposal.update(config=selected["config"], local_checks=selected["local_checks"])
         stream_kernels = requested_streams(proposal, ids)
         config = proposal["config"]
         key = json.dumps(config, sort_keys=True)
         require(config != kept and key not in attempted, "unchanged or repeated candidate")
         attempted.add(key)
-        entry = dict(config=config, parent=kept, proposal=history[-1], units=ids)
+        compute_ids = [u["id"] for u in audit["units"] if u["id"] in ids]
+        entry = dict(config=config, parent=kept, base_profile=tag, proposal=history[-1],
+                     layout_trial=layout["status"] == "trial", units=ids,
+                     compute_request=audit["request"], compute_units=compute_ids)
         trials.append(entry)
         if proposal.get("local_checks") is not True:
             entry.update(status="LOCAL_FAILED")
@@ -157,6 +253,11 @@ def run(directory, policy, budget, adapter, original=None):
             entry.update(status="DEFERRED")
             return finish("TIME_BUDGET")
         trial = measure(config, True)
+        if trial is None:
+            state = dict(status="MEMORY_FAILED")
+            entry.update(status="MEMORY_FAILED", failure=history[-1])
+            layouts.pop(tag, None)
+            continue
         candidates = [trial["run"]]
         state = check(candidates)
         # Even a rejected combination has useful evidence for the next split.
@@ -173,27 +274,40 @@ def run(directory, policy, budget, adapter, original=None):
                                        for k in stream_kernels}
             entry["stream_checks"] = rescan["stream_checks"]
         verification = call("verify", before=baseline["run"]["run_tag"],
-                            after=trial["run"]["run_tag"], queue=rescan, config=config)
+                            after=trial["run"]["run_tag"], queue=rescan, config=config,
+                            compute_units=compute_ids, compute_request=audit["request"])
+        missing = missing_dispatch(compute_ids, verification)
+        entry["missing_dispatch"] = missing
         entry.update(rescan=history[-1], status=state["status"])
+        if state["status"] == "MEMORY_FAILED":
+            layouts.pop(tag, None)
         if state["status"] == "BASELINE_UNSTABLE":
             return finish(state["status"])
         verified = (all(verification.get(k) is True for k in ("dispatch_verified", "profile_rescan"))
                     and all(rescan.get("stream_checks", {}).values()))
-        if state["status"] not in ("SCREEN_ONLY", "TARGET_MISSED"):
+        if state["status"] not in ("SCREEN_ONLY", "TARGET_MISSED", "DIAGNOSTIC_ONLY"):
             continue
-        if not verified:
+        if compute_ids and run_config(source_run)[0] != run_config(trial["run"])[0]:
+            verified = False
+            layouts.pop(tag, None)
+        if not verified or missing:
+            if compute_ids:
+                # Revisit the safe source with the failed trial and its verification evidence.
+                del audits[tag]
             entry.update(status="NOT_VERIFIED")
             state = dict(status="NOT_VERIFIED")
             continue
-        if state["status"] == "TARGET_MISSED":
+        if state["status"] in ("TARGET_MISSED", "DIAGNOSTIC_ONLY"):
             # Expose the fastest screened profile without changing A, A0 or the retained config.
             ms = trial["run"]["mean_complete_step_ms"]
             if ms < baseline["run"]["mean_complete_step_ms"] and (
                     not diagnostic or ms < diagnostic["mean_complete_step_ms"]):
+                source_run = trial["run"]
                 diagnostic = dict(run_tag=trial["run"]["run_tag"], config=config,
                                   mean_complete_step_ms=ms, rescan=entry["rescan"],
                                   domains=rescan["domains"], worklist=rescan["worklist"],
-                                  communication_order=rescan["communication_order"])
+                                  communication_order=rescan["communication_order"],
+                                  compute_order=rescan["compute_order"])
             continue
         while len(candidates) < policy["pairs"]:
             if len(controls) == len(candidates):
@@ -201,7 +315,10 @@ def run(directory, policy, budget, adapter, original=None):
                     return finish("BUDGET_EXHAUSTED")
                 if not can_start():
                     return finish("TIME_BUDGET")
-                controls.append(measure(kept, False)["run"])
+                repeat = measure(kept, False)
+                if repeat is None:
+                    return finish("MEMORY_FAILED")
+                controls.append(repeat["run"])
                 state = check(candidates)
                 if state["status"] != "SCREEN_ONLY":
                     return finish(state["status"])
@@ -209,7 +326,13 @@ def run(directory, policy, budget, adapter, original=None):
                 return finish("BUDGET_EXHAUSTED")
             if not can_start():
                 return finish("TIME_BUDGET")
-            candidates.append(measure(config, False)["run"])
+            repeat = measure(config, False)
+            if repeat is None:
+                state = dict(status="MEMORY_FAILED")
+                entry.update(status="MEMORY_FAILED", failure=history[-1])
+                layouts.pop(tag, None)
+                break
+            candidates.append(repeat["run"])
             state = check(candidates)
             entry.update(status=state["status"])
             if state["status"] not in ("SCREEN_ONLY", "NOT_VERIFIED"):
@@ -225,9 +348,8 @@ def run(directory, policy, budget, adapter, original=None):
             if state["accepted"]:
                 kept, baseline, controls = config, trial, candidates
                 diagnostic = None
-                if proposal.get("stop_on_gain") is True:
-                    return finish("BOUNDED_GAIN")
-    return finish("BOUNDED_GAIN" if state["accepted"] else "BUDGET_EXHAUSTED")
+                source_run = trial["run"]
+                # Always review the retained layout and operators before stopping.
 
 
 def main():

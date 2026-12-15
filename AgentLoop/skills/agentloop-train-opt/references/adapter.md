@@ -20,12 +20,54 @@ python3 scripts/run_loop.py "$work" --policy "$policy" --budget "$starts"
 
 请求按序号持久化。执行器按实验目录、请求 id 和平台 run id 做幂等查找，远端已启动则接回，超时先查状态。状态日志的字节截断可能破坏 UTF-8，只对附加显示文本容错。指标 JSON 和原始归档保持严格校验。将监控器异常与训练失败分开，核对进程退出码和所有 rank 的产物后才写结果。中断恢复不会重新调用已记录的动作。策略、预算、请求内容有变化时使用新目录。运行失败先保留首错和现场，修复环境或采集问题后接回原动作，不把失败训练计入样本。缺证据或超限时停止保留，退出 2。仅当前预算内有达标配置且完成复扫才可报本轮成功。无论退出码都核对最终 summary 和每次 gate，管理好本次资源。
 
-## 四种动作
+## 六种动作
+
+已有四动作适配器需增加 layout 和 compute。新协议使用新实验目录。两种动作均由 Agent 或接入的执行器完成，无需用户交接。
 
 1. **measure** 以 config 为完整候选覆盖集，空对象为起始基线。每次从固定初态冷启动，禁用上次候选残留；运行无 profiler 窗口，按 [指标契约](closed-loop.md) 返回 `{"run": ...}`。capture 为真还要独立采一个完整 step，按 profiling skill 归档并校验哈希、检查形状/PMU 并运行 `--scan-kernels`，把原生扫描对象填到 scan、核验结果填到 archive_verified。保留文件索引和哈希。若有已测历史最优，优先重建该版本。无法复现先查版本、工作量、硬件、精度和环境差异。
-2. **propose** 读取 queue 下时间分解、按暴露时间排序的 family 与 Host、分别按累计时长和暴露时长排序的 collective、间隙、mesh 及显存余量，结合原生 trace 和源码诊断。分别执行对应领域 skill。决策覆盖全部六个领域，包括无信号的项。先解决容量、工作量和精度阻塞，再按关键路径和可行性组织实验。查看 trials 中的 communication_review，复核新增、消失、调用数变化、绝对耗时或尾延迟增长的桶，给出修复试验或缺证原因。不要把重叠的候选时间相加。实现新算子先走计算 skill，未通过局部门禁的单元不能入组。对已有实现也要验证实际 dispatch 和语义。返回 decisions 和 units。失败原因见 trials 和此前的 gate 文件，优先分拆失败集合；有新证据再继续，穷尽时返回 decisions 和 `"exhausted": true`，写明剩余风险。
-3. **verify** 根据 before、after、queue 在同种 profile 上验变更生效。queue.comparison 按新减旧列出 Stage 分解变化、变慢项和每个 kernel 的次数、时间变化。先确认同一逻辑 rank、同一优化步和采集范围。coverage_known 为假时回查原生 DB，缺失的 family 不能作为消除证据。查真实 kernel/字节/消息数、Host 调用链、fallback、后移的同步、显存转移和新热点。记录证据和结果，返回 `{"dispatch_verified":true,"profile_rescan":true}`，有缺口时对应字段填 false。即使精度失败也要保存复扫用于归因。
-4. **resources** 查 requests.runs 对应的全部运行及最紧张的 rank，检查真实环境、OOM、额外保护指标、日志、校验和、独立冷启动相互对应。返回原顺序的 runs 列表及 resources_verified。通过后还要由脚本核对逐步精度、A0、性能和阈值。
+
+### 先验证容量与布局
+
+measure 的 phase=capacity 表示 A/A。首个控制同时验证真实训练能否完整更新。先做显存估算，按加载、首次前反向、首次更新、更新后下一步及稳态记录峰值。控制已完成时照常返回 run，执行器发现 HBM 越界会保留该数值锚点并先恢复容量。任意 measure 遇到确认的 OOM 时只返回下列结构，不能伪造 run。记录实际失败分配、首次出错的 rank、阶段与证据。平台错误与 OOM 分开处理。每次启动计入预算。
+
+```json
+{"oom":{"rank":3,"phase":"optimizer","evidence":"logs/first-allocation-failure.txt"}}
+```
+
+2. **layout** 由 Agent 顺序执行 [显存](../../agentloop-train-memory/SKILL.md) 和 [并行](../../agentloop-train-parallel/SKILL.md) 的核查。mode=recover 在控制 OOM 或 HBM 超线时接收 failures，提出未失败过的完整恢复配置。保持输入、精度和全局工作量，每次换配置重新做 A/A。缺少首次可运行的 A0 时，以首个完整可测控制作数值参照，明确无法验证与 OOM 路径全程等价。已提供的 original 始终冻结。
+
+mode=review 在 A/A、安全的更快配置或已验收组合后触发。按 profile、mesh、HBM 余量、reserved、domains 和已试方案，决定先做独立布局试验还是进入计算。review 要回传相同 profile。两种模式都需 reason、memory_evidence、parallel_evidence。status 取 trial、ready 或 blocked。trial 同时给完整 config 和 local_checks=true，适用于通过语义、合法性及容量检查的布局或恢复试验。ready 只用于 review。blocked 需记录已排查的替代方案和具体阻塞。冷启动次数不足时只整理已有证据，不能发起额外训练。
+
+```json
+{"status":"ready","profile":"control_01","memory_evidence":"peaks.csv","parallel_evidence":"mesh.json","reason":"已完成更新，当前分片满足容量和全局批次约束"}
+```
+
+### 计算复核和组合
+
+3. **compute** 由 Agent 执行 [计算算子](../../agentloop-train-compute/SKILL.md)。请求给出 profile、config、profiling、families、order 和 trials。order 分别按算子族区间并集、通信外时间及最长反向 Host 分组排序。缺失并集时总耗时仅作线索。order.review 取各列前五的并集，用于保证首轮覆盖，完整排序仍可查。不要用固定算子名或百分比过滤。需要时从对应 measure 的 scan 继续扩展排查。对每个下发的 index 返回一条与原 kernel 全名匹配的记录。按实现选择 triton、ascendc、native 或 graph，无法确认时填 unknown 并补证。处理结果为 candidate、excluded 或 blocked，分别表示已通过局部检查、证据支持排除、尚缺证据。后两类都要有原因和证据，缺证时主动补采或查源码。remaining=0 时仅用已有证据评审并记录遗留项。
+
+candidate 必须关联同一响应中唯一的单元 id，给出事前预测、局部精度和真机性能证据及回滚方案。只有 CRITICAL 或 PARTIAL 的单元可进入整网。每个算子事务按实现语言走 CANNBot。下面是单个索引的示例。
+
+```json
+{
+  "profile":"control_01",
+  "reviews":[{"index":0,"kernel":"example_kernel","route":"triton","status":"candidate","unit":"tile","reason":"访存分块实测有效","evidence":"test.json"}],
+  "units":[{"id":"tile","path":"PARTIAL","changes":{"tile_size":64},"exposed_ms":12.4,
+            "forecast":"before.md","local_checks":true,"evidence":"test.json","rollback":"恢复原分块","compatible":[]}]
+}
+```
+
+4. **propose** 读取 queue 下时间分解、按暴露时间排序的 family 与 Host、分别按累计时长和暴露时长排序的 collective、间隙、mesh 及显存余量，结合原生 trace 和源码诊断。分别执行对应领域 skill。计算决策由执行器从 queue.compute_review 生成，其他五个领域仍要给出决策。先解决容量、工作量和精度阻塞，再按关键路径和可行性组织实验。查看 trials 中的 communication_review，复核新增、消失、调用数变化、绝对耗时或尾延迟增长的桶，给出修复试验或缺证原因。不要把重叠的候选时间相加。实现新算子先走计算 skill，未通过局部门禁的单元不能入组。对已有实现也要验证实际 dispatch 和语义。返回 decisions 和 units。失败原因见 trials 和此前的 gate 文件，优先分拆失败集合；有新证据再继续，穷尽时返回 decisions 和 `"exhausted": true`，写明剩余风险。
+queue.layout 对应已核验的布局。所有 units 都叠加在 base_config 上，可能来自更快的诊断配置。计算单元自动参与选择，系统侧无需重复提交其 id。直接 config 是完整配置，不能混入未声明的计算变更。拓扑探索在 layout 单独提出。系统侧返回 exhausted=true 时仍会试验未执行的合格计算组合。有阻塞时 NEEDS_NEW_EVIDENCE 需要 Agent 补证或说明当前不可恢复的原因。NEEDS_COMPUTE_SCAN 表示有设备计算却没有可用算子族，按 profiling 协议重新采集。
+
+5. **verify** 根据 before、after、queue 在同种 profile 上验变更生效。queue.comparison 按新减旧列出 Stage 分解变化、变慢项和每个 kernel 的次数、时间变化。先确认同一逻辑 rank、同一优化步和采集范围。coverage_known 为假时回查原生 DB，缺失的 family 不能作为消除证据。查真实 kernel/字节/消息数、Host 调用链、fallback、后移的同步、显存转移和新热点。记录证据和结果，返回 `{"dispatch_verified":true,"profile_rescan":true}`，有缺口时对应字段填 false。即使精度失败也要保存复扫用于归因。
+对 compute_units 中每个 id，另交 compute_dispatch，核实所有目标 rank 和实际形状上走到了哪条分支。hits 是有证据的成功命中次数，去冗余可统计确认跳过的调用。核对适用总数、回退次数与原因，部分命中若不满足假设要把 dispatch_verified 置为 false。计数为零或证据缺失将触发原安全配置上的重新评审。计算单元所用 mesh 与实测不匹配时先退回 layout。
+
+```json
+{"profile_rescan":true,"dispatch_verified":true,"compute_dispatch":{"tile":{"hits":32,"evidence":"dispatch.csv"}}}
+```
+
+6. **resources** 查 requests.runs 对应的全部运行及最紧张的 rank，检查真实环境、OOM、额外保护指标、日志、校验和、独立冷启动相互对应。返回原顺序的 runs 列表及 resources_verified。通过后还要由脚本核对逐步精度、A0、性能和阈值。
 
 领域输出的每个 unit 为独立可应用单元，必须内含所需依赖和回退条件。示意结构如下，名称与数值都从当次实测填写。
 
@@ -51,5 +93,5 @@ python3 scripts/run_loop.py "$work" --policy "$policy" --budget "$starts"
 
 ## 复扫引导与多流证据
 
-- 若出现 `queue.diagnostic`，其 domains 和 worklist 来自快于当前对照、通过局部检查和首次资源数值筛查、复采确认生效、但绝对目标未达的最快首测。沿 rescan 找到对应 verify 请求核对差异。可继续叠加兼容单元，提案必须显式带齐所依赖的配置。外层 queue 仍对应当前保留版，diagnostic 不能改写基线或替代独立复测。
+- 若出现 `queue.diagnostic`，其 domains 和 worklist 来自快于当前对照、通过局部检查和首次资源数值筛查、复采确认生效、但绝对目标未达的最快首测。沿 rescan 找到对应 verify 请求核对差异。可继续叠加兼容单元，units 由执行器在 base_config 上合成，直接 config 必须显式带齐依赖。外层 queue 仍对应当前保留版，diagnostic 不能改写基线或替代独立复测。
 - 纯调度试验给选中单元增加 `stream_kernels` 字符串列表，直接配置时与 config 同级。取本轮设备全名，不按名称子串匹配。执行器对每个声明的 family 比较保留版和复采的完整 shape、dtype、format、任务类型、block 数及调用次数，要求出现真实并发、并发区间增加且并集缩短。结果见 verify 请求的 `queue.stream_checks` 和 summary 的 trials。缺证据或失败不能通过适配器布尔值覆盖。核查 [多流实验协议](../../agentloop-train-compute/references/independent-streams.md) 后再填写 dispatch_verified。

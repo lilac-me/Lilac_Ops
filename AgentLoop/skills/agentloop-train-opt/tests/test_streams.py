@@ -81,3 +81,22 @@ class StreamTest(unittest.TestCase):
         self.assertFalse(change(other)["overlap_verified"])
         s["kernel_families"][0]["streams"].update(peak=1, concurrent_ms=0)
         self.assertFalse(change(s)["overlap_verified"])
+
+    def test_separate_busy_exposed_and_backward_queues(self):
+        s = scan()
+        f = s["kernel_families"][0]
+        f.update(union_ms=9, union_ms_without_communication=0)
+        for i in range(6):
+            s["kernel_families"].append(dict(f, kernel=f"other_{i}", union_ms=20+i,
+                                              union_ms_without_communication=8-i, hosts={}))
+        s["kernel_families"].append(dict(f, kernel="covered", union_ms=35, hosts={}))
+        queue = plan(s, {})
+        order = queue["compute_order"]
+        def names(key):
+            return [queue["domains"]["compute"][i]["kernel"] for i in order[key]]
+        self.assertEqual(names("union_ms")[0], "covered")
+        self.assertEqual(names("outside_comm_ms")[0], "other_0")
+        self.assertEqual(names("backward_ms"), ["new-op"])
+        self.assertIn("new-op", names("review"))
+        self.assertIn("covered", names("review"))
+        self.assertEqual(len(names("review")), len(set(names("review"))))

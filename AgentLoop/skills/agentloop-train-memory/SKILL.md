@@ -5,6 +5,8 @@ description: 诊断训练 HBM 容量、allocator、activation/optimizer swap、�
 
 # 训练显存与 swap
 
+先判定训练能否在目标输入和精度下稳定更新。容量恢复优先保持原布局，必要时与并行领域共同改变分片、SP/EP、microbatch 与累积，固定全局样本及有效 token。每次失败按总入口的 [layout 协议](../agentloop-train-opt/references/adapter.md) 记录原因与新方案。重试消失且通过安全界限后，按吞吐选择驻留、预取与卸载组合。不要把节省显存本身当作整网加速。
+
 1. 对齐同一拓扑和 workload，记录全 rank allocator allocated/reserved 峰值、驱动 HBM 最大使用量及采样范围、主机 pinned/pageable 内存。有 OOM 时记录首个 rank、训练阶段和实际失败分配。采样快照与 allocator 峰值采用各自口径。
 2. 查实际驻留的参数、梯度、optimizer state、激活、通信 buffer、预取与 workspace。首个 optimizer step 以前优先看激活/临时 workspace/预取；状态分配以后再评估 optimizer state offload。区分稳态压力与第一步初始化峰值。
 3. 对 activation swap 核对实际 checkpoint 层选择、边界 shape/dtype、D2H/H2D 和是否重叠。显存余量允许时，按实际每层驻留量逐步减少 swap；有压力时对照重计算、预取、activation residency 或状态 offload。按 PCIe DMA 区间并集估算传输覆盖，再结合 Host call 和 stream 归因。
