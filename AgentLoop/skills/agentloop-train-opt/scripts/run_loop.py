@@ -6,7 +6,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from layout import assess
+from layout import assess, actual_comparison
 from compute_review import review, combine, missing_dispatch
 from plan_round import compare, plan
 from training_gate import evaluate, require, check_run, check_policy, config as run_config
@@ -220,7 +220,7 @@ def run(directory, policy, budget, adapter, original=None):
             if used >= budget:
                 if audit["blocked"] or audit["units"]:
                     return finish("BUDGET_EXHAUSTED")
-                return finish("BOUNDED_GAIN" if state["accepted"] else "BUDGET_EXHAUSTED")
+                return finish("BOUNDED_GAIN" if state.get("accepted", False) else "BUDGET_EXHAUSTED")
             if len(attempted) >= budget:
                 return finish("PROPOSAL_LIMIT")
             proposal = call("propose", queue=queue, retained=kept, base_config=source,
@@ -273,6 +273,10 @@ def run(directory, policy, budget, adapter, original=None):
             rescan["stream_checks"] = {k: same_step and changes.get(k, {}).get("overlap_verified", False)
                                        for k in stream_kernels}
             entry["stream_checks"] = rescan["stream_checks"]
+        if entry["layout_trial"]:
+            entry["layout_comparison"] = actual_comparison(layout["comparison"], source_run, trial["run"])
+            entry["layout_comparison"].update(base_profile=tag, control_profile=baseline["run"]["run_tag"])
+            rescan["layout_comparison"] = entry["layout_comparison"]
         verification = call("verify", before=baseline["run"]["run_tag"],
                             after=trial["run"]["run_tag"], queue=rescan, config=config,
                             compute_units=compute_ids, compute_request=audit["request"])
@@ -287,6 +291,12 @@ def run(directory, policy, budget, adapter, original=None):
                     and all(rescan.get("stream_checks", {}).values()))
         if state["status"] not in ("SCREEN_ONLY", "TARGET_MISSED", "DIAGNOSTIC_ONLY"):
             continue
+        contrast = entry.get("layout_comparison", {})
+        if contrast.get("kind") == "single_axis" and (
+                not contrast["axis_observed"] or contrast["extra_axes"] or contrast["missing_axes"]
+                or not isinstance(verification.get("layout_evidence"), str)
+                or not verification["layout_evidence"].strip()):
+            verified = False
         if compute_ids and run_config(source_run)[0] != run_config(trial["run"])[0]:
             verified = False
             layouts.pop(tag, None)

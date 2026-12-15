@@ -62,7 +62,7 @@ class LoopTest(unittest.TestCase):
             changes = req["queue"]["comparison"]
             self.assertEqual(changes["delta_ms"]["stage_ms"], 0)
             self.assertEqual({x["kernel"] for x in changes["families"]}, {"UnknownMLP", "DifferentAfter"})
-            return dict(dispatch_verified=True, profile_rescan=True)
+            return dict(dispatch_verified=True, profile_rescan=True, layout_evidence="mesh-log")
         self.assertEqual(req["action"], "resources")
         return dict(runs=req["runs"], resources_verified=True)
 
@@ -287,7 +287,9 @@ class LoopTest(unittest.TestCase):
         def probe(req):
             result = self.adapter(req)
             if req["action"] == "layout" and not req["config"] and not req["trials"]:
-                result.update(status="trial", config={"sp":1}, local_checks=True)
+                result.update(status="trial", config={"tp":1}, local_checks=True,
+                              comparison=dict(kind="single_axis", axis="tp", derived_axes=["dp"],
+                                              baseline="A", offload="o", chunking="c", hypothesis="reduce exposure"))
             if req["action"] == "measure" and req["config"]:
                 result["run"]["mesh"] = {"dp":32,"tp":1}
             if req["action"] == "compute":
@@ -296,17 +298,39 @@ class LoopTest(unittest.TestCase):
                 result.update(exhausted=True)
             return result
         s = optimize(self.root, dict(self.policy, target_step_ms=85), 7, probe)
-        self.assertEqual(seen, [({"sp":1}, "DifferentAfter")])
+        self.assertEqual(seen, [({"tp":1}, "DifferentAfter")])
         self.assertTrue(s["trials"][0]["layout_trial"])
+        result = s["trials"][0]["layout_comparison"]
+        self.assertTrue(result["axis_observed"])
+        self.assertEqual(result["changed_axes"], ["dp", "tp"])
+        self.assertEqual(result["extra_axes"], [])
         self.assertEqual(s["last_gate"], "TARGET_MISSED")
         self.assertEqual(s["original"], s["control"])
+        self.assertFalse(s["retained"])
+
+    def test_layout_attribution_needs_runtime_evidence(self):
+        def probe(req):
+            result = self.adapter(req)
+            if req["action"] == "layout" and not req["trials"]:
+                self.assertEqual(req["search"]["baseline"], "simplest_feasible")
+                result.update(status="trial", config={"tp": 1}, local_checks=True,
+                              comparison=dict(kind="single_axis", axis="tp", derived_axes=["dp"],
+                                              baseline="A", offload="o", chunking="c", hypothesis="reduce exposure"))
+            elif req["action"] == "measure" and req["config"]:
+                result["run"]["mesh"] = {"dp": 32, "tp": 1}
+            elif req["action"] == "verify":
+                self.assertEqual(req["queue"]["layout_comparison"]["base_profile"], req["before"])
+                result.pop("layout_evidence")
+            return result
+        s = optimize(self.root, self.policy, 3, probe)
+        self.assertEqual(s["trials"][0]["status"], "NOT_VERIFIED")
         self.assertFalse(s["retained"])
 
     def test_compute_can_build_on_vetted_diagnostic_mesh(self):
         def staged(req):
             result = self.adapter(req)
             if req["action"] == "layout" and not req["config"] and not req["trials"]:
-                result.update(status="trial", config={"variant":"mesh"}, local_checks=True)
+                result.update(status="trial", config={"variant":"mesh"}, local_checks=True, comparison={"kind":"combined"})
             if req["action"] == "measure" and req["config"]:
                 result["run"]["mesh"] = {"dp":32,"tp":1}
             if req["action"] == "compute" and not any(t["compute_units"] for t in req["trials"]):

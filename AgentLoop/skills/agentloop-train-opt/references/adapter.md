@@ -42,6 +42,16 @@ mode=review 在 A/A、安全的更快配置或已验收组合后触发。按 pro
 {"status":"ready","profile":"control_01","memory_evidence":"peaks.csv","parallel_evidence":"mesh.json","reason":"已完成更新，当前分片满足容量和全局批次约束"}
 ```
 
+### 布局对照
+
+layout 请求的 search 给出 [布局搜索顺序和验收口径](../../agentloop-train-parallel/references/layout-search.md)。recover 的 trial 自动归类为 capacity。review 的 trial 要在返回值中增加 comparison，kind 可取 capacity、combined、retuned 或 single_axis，分别用于容量恢复、组合、分别调优或单轴对照。单轴对照只能修改 config 的一个顶层字段，并给出如下证据。若使用嵌套配置，适配器须另核对展开后的实际差异。
+
+```json
+{"comparison":{"kind":"single_axis","axis":"ep","derived_axes":["ep_fsdp"],"baseline":"simple.json","offload":"offload.csv","chunking":"chunks.csv","hypothesis":"减少专家权重聚合等待，核对新增路由代价"}}
+```
+
+axis 和 derived_axes 使用 run.mesh 的实际维度名。仅写入由框架强制联动的维度。verify 读取 queue.layout_comparison 的 mesh_before、mesh_after、changed_axes 和 override，对照 base_profile 对应的源配置检查环境、工作量、进程组、联动关系和算子派发，返回非空 layout_evidence 证据路径。单轴未变化、缺少声明的维度、有额外变化或没有证据时不得通过验证。verify.before 仍指本轮验收控制，诊断来源可能与它不同。base_profile 和 control_profile 不同时，最终多对复测的收益属于相对控制的组合收益，不能归因于最后一个并行轴。
+
 ### 计算复核和组合
 
 3. **compute** 由 Agent 执行 [计算算子](../../agentloop-train-compute/SKILL.md)。请求给出 profile、config、profiling、families、order 和 trials。order 分别按算子族区间并集、通信外时间及最长反向 Host 分组排序。缺失并集时总耗时仅作线索。order.review 取各列前五的并集，用于保证首轮覆盖，完整排序仍可查。不要用固定算子名或百分比过滤。需要时从对应 measure 的 scan 继续扩展排查。对每个下发的 index 返回一条与原 kernel 全名匹配的记录。按实现选择 triton、ascendc、native 或 graph，无法确认时填 unknown 并补证。处理结果为 candidate、excluded 或 blocked，分别表示已通过局部检查、证据支持排除、尚缺证据。后两类都要有原因和证据，缺证时主动补采或查源码。remaining=0 时仅用已有证据评审并记录遗留项。

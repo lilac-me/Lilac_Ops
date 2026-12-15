@@ -14,6 +14,8 @@ description: 定位训练真实算子及融合机会，按 shape、实现语言�
 3. 读 [算子语言路由](../ops-skills/triton/profile-driven-triton-opt/docs/operator-routing.md) 和按需 [整网算子接入](../ops-skills/triton/profile-driven-triton-opt/docs/model-hotspot-pass.md)。用 `model_hotspot.py prepare` 或已有 profile 定位候选。默认选择仅作建议，评审后可指定 `target_operator`，不一致时重新 prepare。已有 Triton 用 CANNBot triton-op-generator，配置已安装的真实 latency Index.md。Ascend C/CANN 原生或同语言融合走对应独立 generation request，按需用 `dispatch_operator_tasks.py`。
 4. 由 CANNBot 在算子事务内自主迭代。用真实输出/梯度和真机 latency 验证，然后接回隔离整网。现有 Triton 单文件事务走 `finish`；Ascend C/融合多文件走独立集成与回归。算子收益、整网预测和整网实测分别记录。以成功执行的实际 kernel 和独立整网指标验收。
 
+切换布局前覆盖特化命中和原生回退两条路径。对带激活重算的自定义反向，在真实 checkpoint 模式下验证回退也能完成更新。包装层与原生实现只解包一次 `ctx.saved_tensors`，可在读取前分派，或将已解包张量和所需元数据传给共用实现。单测只跑特化形状会漏掉此类错误。
+
 复采核对每个改动的适用次数、实际命中、回退、真实形状和关键判断输入。对零命中保留原实现，追踪上游传入的长度、掩码、元数据和训练模式。存在等价信息时先证明边界和前反向一致，保留不支持输入的原路径，再重试。调用消除用符合条件且已证实跳过的次数作为命中，单靠算子名消失不足以证明成功。
 
 5. 如果分片位置恰好覆盖完整输出且无重复写，评估分片结果拼接后一次逆置换，反向用正置换恢复。对重复、缺失或越界位置回退原语义。索引和路由改写要覆盖重复键、边界、负值与空段，验证完整置换及逆置换。转换键 dtype 时核查可精确表示范围与并列键的顺序。局部复用方案比较前向、每个可微输入的梯度和更新，复采核实预期调用确实被移除。
