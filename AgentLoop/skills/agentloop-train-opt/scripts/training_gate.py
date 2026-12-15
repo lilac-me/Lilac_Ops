@@ -16,7 +16,25 @@ def number(x, minimum=0):
     return x
 
 
+def check_length(run, policy):
+    # Legacy pairs without length metadata are replayable only against each other.
+    if "sequence_length" in policy or "sequence_length" in run or "padded_global_batch_size" in run:
+        length = run.get("sequence_length")
+        require(type(length) is int and length > 0, "missing or invalid effective sequence_length")
+        require(length == policy.get("sequence_length", length), "effective sequence_length differs from policy")
+        if "padded_global_batch_size" in run:
+            batch = run["padded_global_batch_size"]
+            require(type(batch) is int and batch > 0, "invalid padded_global_batch_size")
+            require(all(s["tokens"][0] == length * batch for s in run["samples"]),
+                    "physical tokens differ from padded batch size times sequence length")
+        return length
+    return None
+
+
 def check_policy(policy):
+    if "sequence_length" in policy:
+        require(type(policy["sequence_length"]) is int and policy["sequence_length"] > 0,
+                "invalid sequence_length")
     for key in ("steps", "world_size", "warmup", "end", "pairs"):
         require(type(policy[key]) is int, f"invalid {key}")
     require(0 <= policy["warmup"] < policy["end"] <= policy["steps"], "timing window")
@@ -47,6 +65,7 @@ def steps(run, policy):
 
 def drift(a, b, policy):
     """Also usable for rejection-only audits where old evidence is incomplete."""
+    require(check_length(a, policy) == check_length(b, policy), "different sequence_length")
     pairs = list(zip(steps(a, policy), steps(b, policy)))
     report = {}
     for k in ("loss", "grad_norm"):
@@ -118,7 +137,7 @@ def check_run(run, policy):
     if policy.get("require_real_images"):
         workload = [fields + (s["image_workload"], s.get("image_digest"))
                     for fields, s in zip(workload, rows)]
-    return run["identity"], run["deterministic"], workload
+    return run["identity"], run["deterministic"], workload, check_length(run, policy)
 
 
 def config(run):
@@ -133,7 +152,7 @@ def evaluate(policy, controls, candidates, evidence, original=None):
     require(len({r["run_tag"] for r in runs}) == len(runs), "duplicate run")
     identity = check_run(controls[0], policy)
     for r in runs[1:]:
-        require(check_run(r, policy) == identity, "different checkpoint, batch, packing, image workload, token counts or LR")
+        require(check_run(r, policy) == identity, "different checkpoint, batch, packing, image workload, token counts, LR or sequence_length")
     for group in (controls, candidates):
         require(all(config(r) == config(group[0]) for r in group), "config changed across repeats")
     if original is None:

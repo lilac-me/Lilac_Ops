@@ -79,6 +79,8 @@ def run(directory, policy, budget, adapter, original=None):
         stem = f"{len(history):04d}-{action}"
         req = directory / (stem + ".request.json")
         out = directory / (stem + ".result.json")
+        if "sequence_length" in policy:
+            data["sequence_length"] = policy["sequence_length"]
         request = json.loads(json.dumps(dict(action=action, id=stem, **data), allow_nan=False))
         if req.exists():
             require(json.loads(req.read_text()) == request, "resume request mismatch")
@@ -368,6 +370,7 @@ def main():
     parser.add_argument("--policy", type=Path, required=True)
     parser.add_argument("--budget", type=int, required=True)
     parser.add_argument("--original", type=Path, help="frozen numerical reference when starting from another control")
+    parser.add_argument("--seq-length", help="global sequence length in tokens or K, fixed across the search")
     parser.add_argument("--adapter", nargs=argparse.REMAINDER)
     args = parser.parse_args()
 
@@ -383,7 +386,16 @@ def main():
         return json.loads(result.stdout)
 
     # Scope adapter request ids to the workspace across separate searches.
-    result = run(args.directory.resolve(), json.loads(args.policy.read_text()), args.budget, invoke,
+    policy = json.loads(args.policy.read_text())
+    if args.seq_length is not None:
+        from sequence_audit import parse_length
+        try:
+            length = parse_length(args.seq_length)
+        except ValueError as exc:
+            parser.error(str(exc))
+        if policy.setdefault("sequence_length", length) != length:
+            parser.error("--seq-length conflicts with policy.sequence_length")
+    result = run(args.directory.resolve(), policy, args.budget, invoke,
                  json.loads(args.original.read_text()) if args.original else None)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if result["retained"] and result["status"] in ("BOUNDED_GAIN", "EXHAUSTED") else 2
