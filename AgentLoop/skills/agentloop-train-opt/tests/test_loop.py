@@ -159,6 +159,39 @@ class LoopTest(unittest.TestCase):
         self.assertFalse(result["retained"])
         self.assertEqual(result["starts"], 3)
 
+    def test_host_review_tracks_diagnostic_parent_without_resetting_control(self):
+        from test_host_review import scan
+        seen = []
+        def adapt(req):
+            if req["action"] == "verify":
+                seen.append(req["queue"]["host_review"])
+                return dict(dispatch_verified=True, profile_rescan=True)
+            result = self.adapter(req)
+            if req["action"] == "measure" and req["capture"]:
+                n = len(req["config"])
+                sample = scan(*[(18000, 4000, 8), (3000, 8000, 6), (2000, 5000, 2)][n])
+                sample["host_pools"][0].update(run_tag=result["run"]["run_tag"], end_step=3)
+                sample["kernel_families"] = result["scan"]["kernel_families"]
+                result["scan"] = sample
+                result["run"]["profiled_optimizer_step"] = 3
+                result["run"]["samples"][1]["rank_range"][1][1] = 0
+            if req["action"] == "propose":
+                if not req["trials"]:
+                    result["units"] = [unit("exchange", 1)]
+                else:
+                    diag = req["queue"]["diagnostic"]
+                    self.assertEqual(diag["worklist"][0]["kind"], "check_wait_shift")
+                    result["units"] = [unit("reuse", 1)]
+            return result
+        result = optimize(self.root, dict(self.policy, target_step_ms=85), 4, adapt)
+        self.assertFalse(result["retained"])
+        self.assertEqual(len(seen), 2)
+        self.assertTrue(seen[0]["check_wait_shift"])
+        self.assertEqual(seen[1]["before"], seen[0]["after"])
+        self.assertEqual(seen[1]["delta_ms"]["free_ms"], -3)
+        self.assertEqual(seen[1]["pool_changes"][0]["delta"]["allocations"], -4)
+        self.assertNotIn("check_wait_shift", seen[1])
+
     def test_stream_dispatch_needs_native_proof(self):
         def adapt(req):
             result = self.adapter(req)

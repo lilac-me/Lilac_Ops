@@ -30,6 +30,8 @@ python3 scripts/align_collectives.py --op hcom_reduceScatter --group group_name_
 
 复采同时核实慢卡上游空档、全组到达差和通信绝对时长。若等待转移到下一次原语，继续检查中间的本地工作量与并发。
 
+当未掩盖通信下降而 Free 上升，沿 [Free](../agentloop-train-free/SKILL.md) 与 [显存](../agentloop-train-memory/references/host-pool.md) 共同核对分配、换入换出和晚到卡。若大权重或多次小权重聚合主要在等对端，可按实际块顺序试验前向预取距离。先核对驻留与重分片时机、在途字节上界和逐块预取覆盖。复采检查调用次数与字节、等待和传输、慢卡到达差、下游通信和 Host Free。暴露减少但整步没有改善时继续追查等待去向。
+
 ## 修复与复验
 
 1. 按依赖先找可消除的通信：重复 metadata、checkpoint 重算的整数路由、等形分片下可等价替换的 collectives。保留分片语义、顺序、权重缩放、可微路径和不匹配输入的 fallback。需要掩盖时再评估 bucket/prefetch、非阻塞调用、不同 stream 与 event，核对跨 rank launch 顺序和 HBM 生命周期。HCCL 环境以进程实值为准。

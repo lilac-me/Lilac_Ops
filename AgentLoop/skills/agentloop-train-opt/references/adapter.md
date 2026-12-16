@@ -116,3 +116,16 @@ queue.layout 对应已核验的布局。所有 units 都叠加在 base_config �
 
 - 若出现 `queue.diagnostic`，其 domains 和 worklist 来自快于当前对照、通过局部检查和首次资源数值筛查、复采确认生效、但绝对目标未达的最快首测。沿 rescan 找到对应 verify 请求核对差异。可继续叠加兼容单元，units 由执行器在 base_config 上合成，直接 config 必须显式带齐依赖。外层 queue 仍对应当前保留版，diagnostic 不能改写基线或替代独立复测。
 - 纯调度试验给选中单元增加 `stream_kernels` 字符串列表，直接配置时与 config 同级。取本轮设备全名，不按名称子串匹配。执行器对每个声明的 family 比较保留版和复采的完整 shape、dtype、format、任务类型、block 数及调用次数，要求出现真实并发、并发区间增加且并集缩短。结果见 verify 请求的 `queue.stream_checks` 和 summary 的 trials。缺证据或失败不能通过适配器布尔值覆盖。核查 [多流实验协议](../../agentloop-train-compute/references/independent-streams.md) 后再填写 dispatch_verified。
+
+## Host 证据与复扫
+
+含卸载的任务，适配器应在 measure 的 scan 中附上可获取的 `host_pools`。每项对应一个实际 rank 的一个具名池及闭区间，计数为同一次启动内区间末减区间前。区间可以覆盖多步，不能把它当成单步 profile。若只有进程退出时的累计量且启动计数为零，标为从第一步起的全程数据。旧记录缺失时保留未知。示例采用占位数据。
+
+```json
+{"host_pools":[{"run_tag":"trial_a","rank":2,"pool":"activation","start_step":2,"end_step":8,"allocations":9,"reuses":17,"evictions":4,"drops":0}]}
+```
+
+- 保持跨轮池名稳定，不能按列表顺序、地址或容量匹配。入口校验运行、rank 与覆盖范围，按 rank、池名和步区间比较。可另附 max_bytes、真实 shape 直方图、在用峰值、回退计数及来源。多卡计数与单卡 DB 分开归因，缺项的 delta 为 null。队列中的 pool_turnover 只有计数，observed_ms 为排序占位。
+- 原生扫描自动生成 `host_memory`。在 `domains.memory` 读取计数和同一步的 Host 区间并集。分配与填充共用的时间取 allocation_or_fill，optimizer 可与其重叠。各类 free_overlap_ms 不能相加或当成可直接消除的时间。
+- 传回 run.profiled_optimizer_step 的实际优化步。verify 的 `queue.comparison` 对比验收控制，`queue.host_review` 对比本次改动直接基于的配置。使用更快的诊断配置继续时，从 `queue.diagnostic.host_review` 和 `trials[].host_review` 跟进。若 check_wait_shift 为真，核对三领域证据，在下一次 propose 的对应 decisions 中给出修复或缺证原因。没有匹配窗口时补采，不能据此判定优化成立。
+- 跨轮选同一逻辑 rank、设备、原生步和实际优化步。DB 与 CSV 不一致时保留原件与拒绝原因，取各轮合格 rank 交集，按事前采样计划选代表卡。换卡后在新目录对所有轮次重放，核对请求配置与原记录一致。交集为空则补采。不要放宽窗口容差、覆盖旧请求或挑最快的卡。

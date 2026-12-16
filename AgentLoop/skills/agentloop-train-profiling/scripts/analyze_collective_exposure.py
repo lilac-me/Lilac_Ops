@@ -11,6 +11,7 @@ import sys
 
 from native_host_attribution import host_attribution
 from collective_evidence import collectives
+from host_memory import host_memory
 
 
 def gap_bucket(length):
@@ -63,6 +64,7 @@ def analyze(db, bin_ms=2000, communication_json=None):
         "medium_gap_next_launch": launches.get("0.1–1 ms", {}),
         "gap_next_launch": launches,
         "long_gap_context": tails,
+        "host_memory": host_memory(db, steps, free_intervals),
         "collectives": collectives(db, compute, communication_json),
     }
 

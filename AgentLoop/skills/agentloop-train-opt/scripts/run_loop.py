@@ -126,6 +126,9 @@ def run(directory, policy, budget, adapter, original=None):
         if capture:
             require(obj.get("archive_verified") is True, "missing verified native archive")
             plan(obj["scan"], {})
+            for row in obj["scan"].get("host_pools", []):
+                require(row.get("run_tag") == record["run_tag"] and row["rank"] < record["world_size"]
+                        and row["end_step"] <= record["completed_steps"], "wrong Host pool scope")
         return obj
 
     def finish(reason):
@@ -187,6 +190,7 @@ def run(directory, policy, budget, adapter, original=None):
     attempted = set()
     diagnostic = None
     source_run = baseline["run"]
+    source_scan = baseline["scan"]
     while True:
         queue = plan(baseline["scan"], state)
         queue["control"] = {k: baseline["run"][k] for k in
@@ -264,13 +268,31 @@ def run(directory, policy, budget, adapter, original=None):
         state = check(candidates)
         # Even a rejected combination has useful evidence for the next split.
         rescan = plan(trial["scan"], state)
-        rescan["comparison"] = compare(baseline["scan"], trial["scan"])
+        step = trial["run"].get("profiled_optimizer_step")
+        host_scan = "host_memory" in trial["scan"] or "host_pools" in trial["scan"]
+        valid_step = type(step) is int and step > 0
+        same_step = (valid_step or not host_scan) and baseline["run"].get("profiled_optimizer_step") == step
+        rescan["comparison"] = compare(baseline["scan"], trial["scan"], same_optimizer_step=same_step)
+        # A faster diagnostic can be the parent without becoming the acceptance baseline.
+        if host_scan:
+            parent = rescan["comparison"]
+            if diagnostic:
+                parent = compare(source_scan, trial["scan"], same_optimizer_step=(
+                    valid_step and source_run.get("profiled_optimizer_step") == step))
+            host_check = dict(parent["host_review"], before=tag, after=trial["run"]["run_tag"],
+                              delta_ms=parent["delta_ms"])
+            entry["host_review"] = rescan["host_review"] = host_check
+            if host_check.get("check_wait_shift"):
+                rescan["worklist"].insert(0, dict(
+                    skill="agentloop-train-free", kind="check_wait_shift",
+                    observed_ms=host_check["delta_ms"]["free_ms"], source="host_review.delta_ms",
+                    check="align peer arrival, Host allocation, optimizer and downstream waits",
+                    skills=host_check["skills"]))
         entry["communication_review"] = [
             {k: bucket[k] for k in ("op", "group", "ranks", "elements", "dtype", "algorithm",
                                     "absolute_grew", "delta")}
             for bucket in rescan["comparison"]["collectives"]["buckets"] if bucket["review"]]
         if stream_kernels:
-            same_step = baseline["run"].get("profiled_optimizer_step") == trial["run"].get("profiled_optimizer_step")
             changes = {row["kernel"]: row["concurrency"] for row in rescan["comparison"]["families"]}
             rescan["stream_checks"] = {k: same_step and changes.get(k, {}).get("overlap_verified", False)
                                        for k in stream_kernels}
@@ -315,11 +337,14 @@ def run(directory, policy, budget, adapter, original=None):
             if ms < baseline["run"]["mean_complete_step_ms"] and (
                     not diagnostic or ms < diagnostic["mean_complete_step_ms"]):
                 source_run = trial["run"]
+                source_scan = trial["scan"]
                 diagnostic = dict(run_tag=trial["run"]["run_tag"], config=config,
                                   mean_complete_step_ms=ms, rescan=entry["rescan"],
                                   domains=rescan["domains"], worklist=rescan["worklist"],
                                   communication_order=rescan["communication_order"],
                                   compute_order=rescan["compute_order"])
+                if "host_review" in rescan:
+                    diagnostic["host_review"] = rescan["host_review"]
             continue
         while len(candidates) < policy["pairs"]:
             if len(controls) == len(candidates):
@@ -361,6 +386,7 @@ def run(directory, policy, budget, adapter, original=None):
                 kept, baseline, controls = config, trial, candidates
                 diagnostic = None
                 source_run = trial["run"]
+                source_scan = trial["scan"]
                 # Always review the retained layout and operators before stopping.
 
 

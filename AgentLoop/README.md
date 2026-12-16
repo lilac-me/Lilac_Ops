@@ -63,6 +63,8 @@ test -r .agents/skills/agentloop-train-opt/SKILL.md && echo 'AgentLoop 入口可
 3. 每个可行布局都检查[计算](skills/agentloop-train-compute/SKILL.md)、[通信](skills/agentloop-train-communication/SKILL.md)与 [Free](skills/agentloop-train-free/SKILL.md)。同时看通信绝对耗时与暴露，系统改动后主动复扫计算。
 4. [总入口](skills/agentloop-train-opt/SKILL.md)组合兼容改动、复采核实命中，按[整网验收](docs/e2e-acceptance.md)决定保留或回滚。区分实测、未达标、未执行和缺证据。预算不足时保留恢复位置。
 
+变长训练与 offload 会联查 [主机缓存复用](skills/agentloop-train-memory/references/host-pool.md)、优化器尾部和通信等待。复采发现未掩盖通信下降且 Free 增长时，入口自动提示排查等待转移。适配器可按 [Host 证据协议](skills/agentloop-train-opt/references/adapter.md#host-证据与复扫) 附带分池计数。
+
 ## 更新和自检
 
 Git 安装从训练仓执行。确认第一行输出 `agentloop-train-opt-lite` 后再更新。ZIP 安装可在原路径替换为新版本后重新初始化。换版本前记录原提交和实验目录，运行中的实验保持原版本。

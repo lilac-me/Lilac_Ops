@@ -11,6 +11,8 @@ description: 采集和验收训练 profiling，量化 Computing、通信覆盖�
 4. 按 rank 原样归档完整 `ASCEND_PROFILER_OUTPUT`。核对原生 DB、`kernel_details.csv`、`step_trace_time.csv`、`trace_view.json`，抽查真实设备 kernel 的 shape、dtype、format 和 PMU。MindStudio Insight 导入整个目录或原生 DB。确认落盘及逐文件校验后再释放任务。
 5. 交付一份可比较的基线及候选证据。每条候选写 rank/step、时间区间、Host/设备事件和源码位置，区分已证实原因与待补证据。优化后用相同口径重采，再交给对应领域。
 
+原生扫描同时提取单步 PYTORCH_API 中分配、填充、优化器的调用区间，裁到步边界，合并跨线程重叠后与设备 Free 求交。host_memory 缺失或某组未观测到时保持未知。各组名称只提供关联线索，不能区分固定页和普通分配。根据 [Host 证据契约](../agentloop-train-opt/references/adapter.md#host-证据与复扫) 关联同轮池计数并对齐复采窗口。
+
 [采集与命令参考](references/native-profile.md)。
 
 [历史案例](references/qwen4-32k.md)只供非盲测复核。

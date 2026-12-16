@@ -5,10 +5,12 @@ import json
 import math
 from pathlib import Path
 
+from host_review import host_checks, host_review, memory_evidence
+
 
 def dispatch(domains):
     """Priority of investigations. Durations from different views are not additive."""
-    items = []
+    items = host_checks(domains["memory"])
     def add(skill, kind, ms, source, followup, **details):
         if not math.isfinite(ms) or ms < 0:
             raise ValueError(f"invalid exposure for {source}")
@@ -148,7 +150,7 @@ def plan(scan, ledger):
         "free": dict(buckets=scan["free_buckets"], launch=scan["medium_gap_next_launch"],
                      long_gap_context=scan.get("long_gap_context", []),
                      all_launches=scan.get("gap_next_launch", {"0.1–1 ms": scan["medium_gap_next_launch"]})),
-        "memory": dict(check="peak reserved, driver samples, offload and prefetch across ranks"),
+        "memory": memory_evidence(scan),
     }
     order = compute_order(domains["compute"])
     state = ledger.get("status", "NEW")
@@ -269,7 +271,7 @@ def stream_change(first, last, left_counts, right_counts, complete):
     return result
 
 
-def compare(before, after):
+def compare(before, after, *, same_optimizer_step=True):
     """Track changes to the same rank's decomposition separately from training time."""
     a, b = (plan(scan, {})["domains"] for scan in (before, after))
     left, right = (scan["native_step_trace_time_us"][0] for scan in (before, after))
@@ -281,7 +283,7 @@ def compare(before, after):
     ranks = [w.get("rank") for w in windows]
     if None not in ranks and ranks[0] != ranks[1]:
         raise ValueError("different profile ranks")
-    matched_window = all(scan.get("steps") and w.get("compute_in_step") is True
+    matched_window = same_optimizer_step and all(scan.get("steps") and w.get("compute_in_step") is True
                          and isinstance(w.get("rank"), int) and w["rank"] >= 0
                          and w.get("device") is not None and w.get("totals_us")
                          for scan, w in zip((before, after), windows))
@@ -300,10 +302,14 @@ def compare(before, after):
                          concurrency=change,
                          delta_outside_comm_ms=last.get("outside_comm_ms", 0) - first.get("outside_comm_ms", 0)))
     rows.sort(key=lambda r: -abs(r["delta_outside_comm_ms"]))
-    return dict(delta_ms=delta, families=rows,
-                collectives=collective_changes(a["communication"], b["communication"]),
-                grew=[k for k in ("compute_ms", "comm_ms", "exposed_ms", "free_ms") if delta[k] > 0],
-                coverage_known=complete, matched_window=matched_window)
+    result = dict(delta_ms=delta, families=rows,
+                  collectives=collective_changes(a["communication"], b["communication"]),
+                  grew=[k for k in ("compute_ms", "comm_ms", "exposed_ms", "free_ms") if delta[k] > 0],
+                  coverage_known=complete, matched_window=matched_window)
+    # Preserve the serialized request schema when resuming legacy scans.
+    if any("host_memory" in scan or "host_pools" in scan for scan in (before, after)):
+        result["host_review"] = host_review(a["memory"], b["memory"], delta, matched_window)
+    return result
 
 
 if __name__ == "__main__":

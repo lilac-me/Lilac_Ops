@@ -44,6 +44,8 @@ description: 编排大模型训练端到端调优。从真实训练基线和 pro
 
 通信每轮独立检查两份队列。用 `communication_order` 中的索引读取 `domains.communication`。按 `kind=collective_absolute` 看累计耗时及单次 P50/P95/max，按 `kind=collective` 看未掩盖耗时，分别排序，不能只取混排前几项。完全掩盖的长尾也交通信领域处理。复采检查 `comparison.collectives.buckets` 与 `trials[].communication_review`。发生反向逐层变慢、绝对耗时增长或调度路径异常时，追到源头并试修，区分已验证的整网提速和未解决的通信问题。
 
+使用卸载或变长输入时，按 [Host 证据与复扫](references/adapter.md#host-证据与复扫) 收集每个池的周转计数和 Host 活动。按 worklist 的 allocation_or_fill_free、optimizer_free 和 pool_turnover 追查。复采出现 check_wait_shift 时，自动联动通信、Free 与显存，分别复核慢卡、缓存和后续同步，给出可测的下一项干预。继续做同布局的计算复扫。
+
 计算是每个就绪布局的必经动作。按 compute_order 分别核对跨形状算子族的忙时、通信外时间和反向 Host 链。自动进入 [计算算子](../agentloop-train-compute/SKILL.md) 的 CANNBot 路由，保存局部前反向、更新及真机性能证据。数据不足先主动补证，不能等用户点名算子。系统提案报告耗尽时仍要调度可执行的计算单元。
 
 跨领域候选共享同一 baseline、rank/step 和证据路径。改变拓扑时同时核对分片、容量、通信与下发空档。明显热点直接进入对应领域诊断。
