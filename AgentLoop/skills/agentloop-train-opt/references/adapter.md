@@ -19,6 +19,8 @@
 
 ## 一条命令，多轮执行
 
+端到端任务优先使用[自动接续与切分回探](autonomous.md)中的 `--adapter` 命令和异步 poll 协议。以下无适配器命令用于 Agent 逐动作接入与调试。
+
 在 skill 目录执行。由 Agent 依据当前项目和用户目标写出 [policy](closed-loop.md)，budget 是可执行的完整训练冷启动次数，包含 A/A、失败组合和独立复测。有设备时限时，policy 还应给 `deadline_unix`（绝对截止时间，整秒）、`cold_start_seconds`（含初始化、训练、采集和导出的保守单次用时）及 `cleanup_seconds`（清理余量）。时长不足会返回 TIME_BUDGET。已提交动作仍要接回，执行器对尚未真正提交的挂起请求也要核对平台时限，禁止到期后补发。留出原始基准和必要复测的预算，再安排独立诊断。历史快版若和原始基准不一致，优先在原始基准上做同拓扑对照。
 
 ```bash
@@ -49,7 +51,7 @@ measure 的 phase=capacity 表示 A/A。首个控制同时验证真实训练能�
 
 2. **layout** 由 Agent 顺序执行 [显存](../../agentloop-train-memory/SKILL.md) 和 [并行](../../agentloop-train-parallel/SKILL.md) 的核查。mode=recover 在控制 OOM 或 HBM 超线时接收 failures，提出未失败过的完整恢复配置。保持输入、精度和全局工作量，每次换配置重新做 A/A。缺少首次可运行的 A0 时，以首个完整可测控制作数值参照，明确无法验证与 OOM 路径全程等价。已提供的 original 始终冻结。
 
-mode=review 在 A/A、安全的更快配置或已验收组合后触发。按 profile、mesh、HBM 余量、reserved、domains 和已试方案，决定先做独立布局试验还是进入计算。review 要回传相同 profile。两种模式都需 reason、memory_evidence、parallel_evidence。status 取 trial、ready 或 blocked。trial 同时给完整 config 和 local_checks=true，适用于通过语义、合法性及容量检查的布局或恢复试验。ready 只用于 review。blocked 需记录已排查的替代方案和具体阻塞。冷启动次数不足时只整理已有证据，不能发起额外训练。
+新搜索按[更小切分接续](autonomous.md)检查 simpler_meshes，未覆盖时追加 mode=simplify。mode=review 在 A/A、安全的更快配置或已验收组合后触发。按 profile、mesh、HBM 余量、reserved、domains 和已试方案，决定先做独立布局试验还是进入计算。review 要回传相同 profile。三种模式都需 reason、memory_evidence、parallel_evidence。status 取 trial、ready 或 blocked。trial 同时给完整 config 和 local_checks=true，适用于通过语义、合法性及容量检查的布局或恢复试验。ready 用于 review 和 simplify。以下简写仅适用于没有待测小切分的情况。blocked 需记录已排查的替代方案和具体阻塞。冷启动次数不足时只整理已有证据，不能发起额外训练。
 
 ```json
 {"status":"ready","profile":"control_01","memory_evidence":"peaks.csv","parallel_evidence":"mesh.json","reason":"已完成更新，当前分片满足容量和全局批次约束"}

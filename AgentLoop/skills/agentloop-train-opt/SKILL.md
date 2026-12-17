@@ -5,6 +5,10 @@ description: 编排大模型训练端到端调优。从真实训练基线和 pro
 
 # AgentLoop 训练调优总入口
 
+**收到端到端目标后，先落实[持续执行与更小切分搜索](references/autonomous.md)。** 在第一轮等待期间筹备布局和各域诊断。使用能接续提交的适配器驱动 run_loop，或由当前 Agent 持续处理每个动作。退出码 3、监控进度和完成一组预设实验都要自动接续。用户问进度时回复后继续原任务。不要要求用户逐轮回复“继续”。如实说明宿主能否在当前会话结束后运行。
+
+初始大切分先留作数值和性能对照。主动回探各独立轴与可行组合，只有实际约束才能锁定起点。取数实验和 FSDP 分片实验都不能替代这项检查。
+
 从本文件实际路径定位 AgentLoop 根目录，即 `skills/` 的父目录。先读 [优化总原则](../agentloop-optimization-principles/SKILL.md)，保存同一份 [决策记录](../agentloop-optimization-principles/references/decision-record.md)。以真实训练入口、checkpoint、数据、卡型、mesh、精度及用户目标为准。
 
 模型和框架从工作区或用户提供的 trial 获取。只需给优化目标，不要求用户提供热点或候选开关。以同工作量、可复现的历史最佳为性能参照，用户给的绝对目标另立硬条件。案例里的模型名、mesh、shape、毫秒数和旋钮不作为默认值。

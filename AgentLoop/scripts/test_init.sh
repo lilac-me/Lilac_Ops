@@ -3,12 +3,12 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
-for tool in claude codex opencode; do
+for tool in claude codex trae opencode; do
   target="$TMP/$tool project"
   mkdir "$target"
   bash "$ROOT/init.sh" project "$tool" "$target"
   bash "$ROOT/init.sh" project "$tool" "$target"
-  case "$tool" in claude) rel=.claude/skills;; codex) rel=.agents/skills;; opencode) rel=.opencode/skills;; esac
+  case "$tool" in claude) rel=.claude/skills;; trae) rel=.trae/skills;; codex) rel=.agents/skills;; opencode) rel=.opencode/skills;; esac
   for skill in agentloop-optimization-principles agentloop-train-{opt,profiling,parallel,compute,memory,free,communication}; do
     test -L "$target/$rel/$skill"
     test -f "$target/$rel/$skill/SKILL.md"

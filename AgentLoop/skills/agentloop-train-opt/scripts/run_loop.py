@@ -6,6 +6,7 @@ import subprocess
 import time
 from pathlib import Path
 
+from polling import await_result
 from layout import assess, actual_comparison
 from training_gate import check_env, expected_env
 from compute_review import review, combine, missing_dispatch
@@ -70,6 +71,10 @@ def run(directory, policy, budget, adapter, original=None):
         check_run(original, policy)
         frozen["original"] = original
     lock = directory / "policy.json"
+    # Existing directories must replay their exact historical request schema.
+    proactive = not lock.exists() or json.loads(lock.read_text()).get("layout_protocol") == 2
+    if proactive:
+        frozen["layout_protocol"] = 2
     if lock.exists():
         require(json.loads(lock.read_text()) == frozen, "policy changed on resume")
     else:
@@ -80,6 +85,11 @@ def run(directory, policy, budget, adapter, original=None):
         stem = f"{len(history):04d}-{action}"
         req = directory / (stem + ".request.json")
         out = directory / (stem + ".result.json")
+        if proactive and action == "measure":
+            data["window"] = {k: policy[k] for k in ("steps", "warmup", "end", "world_size")}
+            if deadline is not None:
+                data["deadline_unix"] = deadline
+                data["cleanup_seconds"] = policy["cleanup_seconds"]
         if action == "measure" and policy.get("runtime_defaults"):
             data["expected_env"] = expected_env(policy, data["config"])
         if "sequence_length" in policy:
@@ -100,9 +110,12 @@ def run(directory, policy, budget, adapter, original=None):
         else:
             write(req, request)
         if not out.exists():
-            response = adapter(request)
+            progress = directory / (stem + ".pending.json")
+            response = await_result(adapter, request, progress, write)
             require(isinstance(response, dict), "adapter must return an object")
             write(out, response)
+            if progress.exists():
+                progress.replace(directory / (stem + ".observed.json"))
         history.append(stem)
         return json.loads(out.read_text())
 
@@ -181,6 +194,14 @@ def run(directory, policy, budget, adapter, original=None):
                               next_action="REDUCE_EXPOSED_AND_FREE")
                 if reason in ("EXHAUSTED", "BOUNDED_GAIN"):
                     result["status"] = "COMPUTE_TARGET_MISSED"
+        if reason == "LAYOUT_BLOCKED" and layouts[tag].get("unresolved"):
+            result.update(search_complete=False, next_action="BUILD_SMALLER_LAYOUT_PROBES",
+                          unresolved_meshes=layouts[tag]["unresolved"])
+            # Re-run only the unanswered review after the adapter is repaired.
+            # The preceding measures and their immutable results stay cached.
+            last = directory / (history[-1] + ".result.json")
+            if json.loads((directory / (history[-1] + ".request.json")).read_text()).get("mode") == "simplify":
+                last.replace(last.with_suffix(".incomplete.json"))
         write(directory / "summary.json", result)
         return result
 
@@ -244,7 +265,7 @@ def run(directory, policy, budget, adapter, original=None):
         tag = diagnostic["run_tag"] if diagnostic else baseline["run"]["run_tag"]
         source = diagnostic["config"] if diagnostic else kept
         if tag not in layouts:
-            layout = assess(call, source, failures, trials, budget-used, policy, source_run, diagnostic or queue)
+            layout = assess(call, source, failures, trials, budget-used, policy, source_run, diagnostic or queue, proactive=proactive)
             if layout["status"] == "blocked":
                 layouts[tag] = layout
                 return finish("LAYOUT_BLOCKED")
@@ -319,6 +340,8 @@ def run(directory, policy, budget, adapter, original=None):
         entry = dict(config=config, parent=kept, base_profile=tag, proposal=history[-1],
                      layout_trial=layout["status"] == "trial", units=ids,
                      compute_request=audit["request"], compute_units=compute_ids)
+        if layout.get("target") and entry["layout_trial"]:
+            entry["target_mesh"] = layout["target"]
         trials.append(entry)
         if proposal.get("local_checks") is not True:
             entry.update(status="LOCAL_FAILED")
@@ -368,6 +391,10 @@ def run(directory, policy, budget, adapter, original=None):
         if entry["layout_trial"]:
             entry["layout_comparison"] = actual_comparison(layout["comparison"], source_run, trial["run"])
             entry["layout_comparison"].update(base_profile=tag, control_profile=baseline["run"]["run_tag"])
+            if entry.get("target_mesh"):
+                mesh = trial["run"].get("mesh") or {"sp": trial["run"].get("mesh_sp")}
+                entry["layout_comparison"]["target_matched"] = all(
+                    mesh.get(k) == v for k, v in entry["target_mesh"].items())
             rescan["layout_comparison"] = entry["layout_comparison"]
         verification = call("verify", before=baseline["run"]["run_tag"],
                             after=trial["run"]["run_tag"], queue=rescan, config=config,
@@ -384,6 +411,8 @@ def run(directory, policy, budget, adapter, original=None):
         if state["status"] not in ("SCREEN_ONLY", "TARGET_MISSED", "DIAGNOSTIC_ONLY"):
             continue
         contrast = entry.get("layout_comparison", {})
+        if entry.get("target_mesh") and (not contrast["target_matched"] or not verification.get("layout_evidence")):
+            verified = False
         if contrast.get("kind") == "single_axis" and (
                 not contrast["axis_observed"] or contrast["extra_axes"] or contrast["missing_axes"]
                 or not isinstance(verification.get("layout_evidence"), str)

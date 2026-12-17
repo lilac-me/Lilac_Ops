@@ -3,7 +3,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 usage() {
-  echo "Usage: bash init.sh project [claude|codex|opencode] [target_dir]"
+  echo "Usage: bash init.sh project [claude|codex|trae|opencode] [target_dir]"
   echo "Default: claude; target_dir = current working directory."
   echo "Registers AgentLoop skills only. Reuse separately installed CANNBot plugins."
 }
@@ -13,6 +13,7 @@ tool="${2:-claude}"
 target="${3:-$PWD}"
 case "$tool" in
   claude) rel=.claude/skills ;;
+  trae) rel=.trae/skills ;;
   codex) rel=.agents/skills ;;
   opencode) rel=.opencode/skills ;;
   *) usage >&2; exit 2 ;;

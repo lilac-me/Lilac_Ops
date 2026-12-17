@@ -47,6 +47,8 @@ class LoopTest(unittest.TestCase):
         if req["action"] == "layout":
             return dict(status="blocked" if req["mode"] == "recover" else "ready",
                         profile=req.get("profile"), memory_evidence="peaks", parallel_evidence="mesh",
+                        exclusions=[dict(target=t, cause="locked", reason="fixed test mesh",
+                                         evidence="fixture") for t in req.get("simpler_meshes", [])],
                         reason="fixture")
         if req["action"] == "compute":
             return dict(profile=req["profile"], reviews=[
@@ -320,7 +322,7 @@ class LoopTest(unittest.TestCase):
         def probe(req):
             result = self.adapter(req)
             if req["action"] == "layout" and not req["config"] and not req["trials"]:
-                result.update(status="trial", config={"tp":1}, local_checks=True,
+                result.update(status="trial", config={"tp":1}, target={"tp":1}, batch_evidence="fixture", local_checks=True,
                               comparison=dict(kind="single_axis", axis="tp", derived_axes=["dp"],
                                               baseline="A", offload="o", chunking="c", hypothesis="reduce exposure"))
             if req["action"] == "measure" and req["config"]:
@@ -346,7 +348,7 @@ class LoopTest(unittest.TestCase):
             result = self.adapter(req)
             if req["action"] == "layout" and not req["trials"]:
                 self.assertEqual(req["search"]["baseline"], "simplest_feasible")
-                result.update(status="trial", config={"tp": 1}, local_checks=True,
+                result.update(status="trial", config={"tp": 1}, target={"tp":1}, batch_evidence="fixture", local_checks=True,
                               comparison=dict(kind="single_axis", axis="tp", derived_axes=["dp"],
                                               baseline="A", offload="o", chunking="c", hypothesis="reduce exposure"))
             elif req["action"] == "measure" and req["config"]:
@@ -363,7 +365,7 @@ class LoopTest(unittest.TestCase):
         def staged(req):
             result = self.adapter(req)
             if req["action"] == "layout" and not req["config"] and not req["trials"]:
-                result.update(status="trial", config={"variant":"mesh"}, local_checks=True, comparison={"kind":"combined"})
+                result.update(status="trial", config={"variant":"mesh"}, target={"tp":1}, batch_evidence="fixture", local_checks=True, comparison={"kind":"combined"})
             if req["action"] == "measure" and req["config"]:
                 result["run"]["mesh"] = {"dp":32,"tp":1}
             if req["action"] == "compute" and not any(t["compute_units"] for t in req["trials"]):

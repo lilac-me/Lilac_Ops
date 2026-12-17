@@ -19,12 +19,17 @@ test -r .agents/skills/agentloop-train-opt/SKILL.md && echo 'AgentLoop 入口可
 | 使用的工具 | 把命令中的 `codex` 换成 | 项目内的 Skill 目录 |
 | --- | --- | --- |
 | Codex | `codex` | `.agents/skills/` |
+| TRAE | `trae` | `.trae/skills/` |
 | Claude Code | `claude` | `.claude/skills/` |
 | OpenCode | `opencode` | `.opencode/skills/` |
 
 `init.sh` 创建 11 个项目级符号链接，含总入口、[优化总原则](skills/agentloop-optimization-principles/SKILL.md)、六个领域、三个本地算子 Skill。保留源码目录，不要把本机绝对路径链接提交给同事。相同路径可以重复执行。遇到同名冲突会停止，先核对链接来源和版本。
 
 ### 还要装什么
+
+在 TRAE 的训练项目目录执行 `bash ../AgentLoop-Train/AgentLoop/init.sh project trae "$PWD"`。核对 `.trae/skills/agentloop-train-opt/SKILL.md` 指向的版本。若客户端没有发现链接，直接让 Agent 读取仓库内的总入口和相对引用。参见 [TRAE 技能使用说明](https://www.trae.ai/blog/trae_tutorial_0115) 和 [项目目录说明](https://forum.trae.cn/t/topic/2395)。
+
+希望一次许愿持续执行时，按[自动接续和大切分回探](skills/agentloop-train-opt/references/autonomous.md)接入项目适配器。需要能提交、轮询、复核并生成下一实验的运行进程。仅有固定队列的收集器不能完成这项工作。
 
 | 想做的事 | 还需准备 |
 | --- | --- |

@@ -7,12 +7,13 @@ LOCAL="$ROOT/skills/ops-skills/triton"
 local_skills=(profile-bottleneck-analyzer triton-op-source-assembler profile-driven-triton-opt)
 vendor_skills=(triton-op-verifier triton-latency-optimizer triton-simulator-optimizer triton-precision-debug npu-arch triton-mfu-analyzer)
 if (( $# > 2 )); then
-  echo "Usage: bash install.sh [model_root [claude|codex]]" >&2; exit 2
+  echo "Usage: bash install.sh [model_root [claude|codex|trae]]" >&2; exit 2
 fi
 target="${1:-}"
 tool="${2:-claude}"
 case "$tool" in
   claude) skill_rel=.claude/skills ;;
+  trae) skill_rel=.trae/skills ;;
   codex) skill_rel=.agents/skills ;;
   *) echo "Unsupported Agent: $tool" >&2; exit 2 ;;
 esac
