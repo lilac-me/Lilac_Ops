@@ -54,6 +54,25 @@ def actual_comparison(spec, before, after):
                 extra_axes=[k for k in changed if k != axis and k not in spec.get("derived_axes", [])])
 
 
+def check_recovery(choice, config, policy):
+    """Check explicit overrides. Effective batch and mesh still need runtime evidence."""
+    after = choice["config"]
+    for key, target in (("sequence_length", "sequence_length"), ("max_seq_len", "sequence_length"),
+                        ("global_batch_size", "padded_global_batch_size"), ("gbs", "padded_global_batch_size"),
+                        ("padded_global_batch_size", "padded_global_batch_size"),
+                        ("world_size", "world_size")):
+        if target in policy and key in after:
+            require(after[key] == policy[target], "capacity recovery changes frozen " + key)
+    axes = ("sp", "ep", "tp", "pp", "cp")
+    changed = [key for key in axes if config.get(key, 1) != after.get(key, 1)]
+    if len(changed) > 1:
+        require(isinstance(choice.get("coupling_reason"), str) and choice["coupling_reason"].strip(),
+                "recover one independent axis at a time or explain coupled axes")
+    if changed and "padded_global_batch_size" in policy:
+        require(isinstance(choice.get("reason"), str) and choice["reason"].strip(),
+                "explain memory alternatives and additional partition")
+
+
 def assess(call, config, failures, trials, remaining, policy, record=None, queue=None):
     recovering = record is None
     context = {}
@@ -77,5 +96,7 @@ def assess(call, config, failures, trials, remaining, policy, record=None, queue
     if status == "trial":
         require(isinstance(choice.get("config"), dict) and choice["config"] != config
                 and choice.get("local_checks") is True, "missing validated layout change")
+        if recovering:
+            check_recovery(choice, config, policy)
         choice["comparison"] = (dict(kind="capacity") if recovering else comparison(choice, config))
     return choice

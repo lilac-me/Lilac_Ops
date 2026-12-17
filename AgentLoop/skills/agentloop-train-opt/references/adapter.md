@@ -1,5 +1,7 @@
 # 换模型时由 Agent 完成的接入
 
+性能目标为 MFU 或要求计算占比时，按[MFU 数据契约和剩余瓶颈复审](mfu.md)填写工作量、峰值、采样 rank 与 residual 响应。
+
 从训练仓库、最近一次可复现实验和用户目标开始。没有模型名到“最佳配置”的映射表。先查已有 launcher、训练日志、配置、已部署补丁和框架版本。找出训练入口、数据加载与标签变换、优化步边界、模型/优化器状态、梯度统计、并行组、采集点及释放资源的入口。把固定条件和允许改动项分开。先在已有数据上做离线检查，再用一次最短前后向检查入口、优化器封装、指标和退出流程，勿用这次冒烟结果做性能验收。
 
 ## 输入序列长度
@@ -129,3 +131,7 @@ queue.layout 对应已核验的布局。所有 units 都叠加在 base_config �
 - 原生扫描自动生成 `host_memory`。在 `domains.memory` 读取计数和同一步的 Host 区间并集。分配与填充共用的时间取 allocation_or_fill，optimizer 可与其重叠。各类 free_overlap_ms 不能相加或当成可直接消除的时间。
 - 传回 run.profiled_optimizer_step 的实际优化步。verify 的 `queue.comparison` 对比验收控制，`queue.host_review` 对比本次改动直接基于的配置。使用更快的诊断配置继续时，从 `queue.diagnostic.host_review` 和 `trials[].host_review` 跟进。若 check_wait_shift 为真，核对三领域证据，在下一次 propose 的对应 decisions 中给出修复或缺证原因。没有匹配窗口时补采，不能据此判定优化成立。
 - 跨轮选同一逻辑 rank、设备、原生步和实际优化步。DB 与 CSV 不一致时保留原件与拒绝原因，取各轮合格 rank 交集，按事前采样计划选代表卡。换卡后在新目录对所有轮次重放，核对请求配置与原记录一致。交集为空则补采。不要放宽窗口容差、覆盖旧请求或挑最快的卡。
+
+### 重用节点时重建环境
+
+记录会跨轮继承的运行时开关。将形如 `"runtime_defaults": {"HCCL_BUFFSIZE": {"key": "buf", "default": "300"}}` 的规则写入冻结策略，数值仅为示例。measure.expected_env 从原始默认值和本次 config 每次重新计算。启动器在进程组初始化前逐项设置，回到默认值也要显式写入。多节点、各 rank 都要核对，禁止用提交脚本中的值代替运行进程观测值。成功运行回传 run.runtime_env，显存失败回传 oom.runtime_env。缺项或残留环境必须重测。只记录调优相关的非敏感变量。

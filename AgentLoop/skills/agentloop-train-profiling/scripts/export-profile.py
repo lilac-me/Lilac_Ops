@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path, PurePosixPath
 import shlex
 import shutil
@@ -21,7 +22,10 @@ args = parser.parse_args()
 root = args.work_dir
 root.mkdir(parents=True, exist_ok=True)
 request = json.loads(args.request.read_text())
-request.update(backend="ssh", exec_timeout_seconds=900)
+timeout = int(os.environ.get("AGENTLOOP_EXPORT_TIMEOUT_SECONDS", "2400"))
+if timeout <= 0:
+    parser.error("AGENTLOOP_EXPORT_TIMEOUT_SECONDS must be positive")
+request.update(backend="ssh", exec_timeout_seconds=timeout)
 cli = ["merlin-cli", "--control-plane", "cn", "job-v2", "runs", "execute-script", "--json"]
 database = f"ascend_pytorch_profiler_{args.rank}.db"
 locate = f"""set -eu

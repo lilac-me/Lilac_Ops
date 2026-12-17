@@ -16,3 +16,5 @@ description: 采集和验收训练 profiling，量化 Computing、通信覆盖�
 [采集与命令参考](references/native-profile.md)。
 
 [历史案例](references/qwen4-32k.md)只供非盲测复核。
+
+长序列和多微批的单步采集可能超过数百 MiB。Merlin 导出单次超时默认 2400 秒，可用 AGENTLOOP_EXPORT_TIMEOUT_SECONDS 按实测链路调整。若并发传输超时，降低并发或逐 rank 重试，逐文件校验后才认定完整。临时文件不得作为验收包。

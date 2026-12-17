@@ -16,12 +16,36 @@ def number(x, minimum=0):
     return x
 
 
+def expected_env(policy, config):
+    """Resolve every tracked setting from a frozen default plus the current overrides."""
+    rules = policy.get("runtime_defaults", {})
+    require(isinstance(rules, dict), "invalid runtime defaults")
+    values = {}
+    for name, rule in rules.items():
+        require(isinstance(name, str) and name and isinstance(rule, dict)
+                and isinstance(rule.get("key"), str) and rule["key"]
+                and isinstance(rule.get("default"), str), "invalid runtime rule")
+        value = config.get(rule["key"], rule["default"])
+        require(type(value) in (str, int), "expected explicit environment string or integer")
+        values[name] = str(value)
+    return values
+
+
+def check_env(policy, config, observed):
+    for name, value in expected_env(policy, config).items():
+        require(isinstance(observed, dict) and observed.get(name) == value,
+                "missing or stale runtime setting: " + name)
+
+
 def check_length(run, policy):
     # Legacy pairs without length metadata are replayable only against each other.
     if "sequence_length" in policy or "sequence_length" in run or "padded_global_batch_size" in run:
         length = run.get("sequence_length")
         require(type(length) is int and length > 0, "missing or invalid effective sequence_length")
         require(length == policy.get("sequence_length", length), "effective sequence_length differs from policy")
+        if "padded_global_batch_size" in policy:
+            require(run.get("padded_global_batch_size") == policy["padded_global_batch_size"],
+                    "global batch size differs from frozen workload")
         if "padded_global_batch_size" in run:
             batch = run["padded_global_batch_size"]
             require(type(batch) is int and batch > 0, "invalid padded_global_batch_size")
@@ -31,7 +55,35 @@ def check_length(run, policy):
     return None
 
 
+def window_mfu(run, policy):
+    """Use model work for logical samples once, never executed FLOPs or mean step percentages."""
+    require(run.get("flops_counter") == policy["flops_counter"], "FLOP counter mismatch")
+    values = [s.get("useful_flops") for s in run["samples"][policy["warmup"]:policy["end"]]]
+    require(len(values) == policy["end"] - policy["warmup"] and
+            all(type(n) is int and n > 0 for n in values), "missing useful model FLOPs")
+    seconds = number(run["max_rank_window_seconds"])
+    require(seconds > 0, "invalid window duration")
+    ratio = sum(values) / (policy["world_size"] * policy["peak_tflops_per_rank"] * 1e12 * seconds)
+    require(0 < ratio <= 1, "implausible MFU, verify peak and partition accounting")
+    return ratio
+
+
 def check_policy(policy):
+    expected_env(policy, {})
+    if "min_compute_fraction" in policy:
+        import compute_share
+        compute_share.validate(policy)
+    require(policy.get("objective", "mean_complete_step_ms") in ("mean_complete_step_ms", "window_mfu"),
+            "unknown objective")
+    if "padded_global_batch_size" in policy:
+        batch = policy["padded_global_batch_size"]
+        require(type(batch) is int and batch > 0 and "sequence_length" in policy, "invalid frozen batch")
+    if policy.get("objective") == "window_mfu":
+        require(number(policy.get("peak_tflops_per_rank")) > 0 and
+                isinstance(policy.get("flops_counter"), str) and policy["flops_counter"].strip(),
+                "missing peak or FLOP counter")
+        if "sequence_length" in policy:
+            require("padded_global_batch_size" in policy, "pin the original global batch for padded MFU")
     if "sequence_length" in policy:
         require(type(policy["sequence_length"]) is int and policy["sequence_length"] > 0,
                 "invalid sequence_length")
@@ -137,6 +189,9 @@ def check_run(run, policy):
     if policy.get("require_real_images"):
         workload = [fields + (s["image_workload"], s.get("image_digest"))
                     for fields, s in zip(workload, rows)]
+    if policy.get("objective") == "window_mfu":
+        window_mfu(run, policy)
+        workload = (workload, [s["useful_flops"] for s in rows[start:end]])
     return run["identity"], run["deterministic"], workload, check_length(run, policy)
 
 
@@ -164,6 +219,20 @@ def evaluate(policy, controls, candidates, evidence, original=None):
     anchor_candidates = [drift(original, b, policy) for b in candidates]
     result = dict(aa=aa, ab=ab, original=original["run_tag"], original_controls=anchor_controls,
                   original_candidates=anchor_candidates, accepted=False)
+    if "min_compute_fraction" in policy:
+        from compute_share import assess
+        result["control_compute_share"] = assess(controls[0], policy)
+        if candidates:
+            result["compute_share"] = assess(candidates[0], policy)
+            require(result["control_compute_share"]["optimizer_step"] == result["compute_share"]["optimizer_step"],
+                    "profiled optimizer step changed")
+    if policy.get("objective") == "window_mfu":
+        controls_mfu = [window_mfu(r, policy) for r in controls]
+        trial_mfu = [window_mfu(r, policy) for r in candidates]
+        result["window_mfu"] = dict(controls=controls_mfu, candidates=trial_mfu,
+            pair_relative_gains=[b/a-1 for a,b in zip(controls_mfu, trial_mfu)],
+            control_noise=(max(controls_mfu)-min(controls_mfu))/statistics.median(controls_mfu),
+            original=window_mfu(original, policy))
     if candidates:
         base_mesh, base_env = config(controls[0])
         trial_mesh, trial_env = config(candidates[0])
@@ -212,7 +281,17 @@ def evaluate(policy, controls, candidates, evidence, original=None):
                        ("dispatch_verified", "local_checks", "profile_rescan", "resources_verified"))):
         return dict(result, status="NOT_VERIFIED")
     passed = min(gains) >= floor and min(gains) > noise
-    return dict(result, status="BOUNDED_GAIN" if passed else "NO_E2E_GAIN", accepted=passed,
+    if "window_mfu" in result:
+        score = result["window_mfu"]
+        worst = min(score["pair_relative_gains"])
+        passed = min(gains) > 0 and worst >= floor and worst > score["control_noise"]
+        result.update(objective="window_mfu", threshold=max(floor, score["control_noise"]))
+    status = "BOUNDED_GAIN" if passed else "NO_E2E_GAIN"
+    if passed and "compute_share" in result and not result["compute_share"]["passed"]:
+        status = "COMPUTE_TARGET_MISSED"
+        result["search_gain"] = True
+        passed = False
+    return dict(result, status=status, accepted=passed,
                 throughput_gain=sum(times)/sum(trial)-1,
                 median_window_step_ms=[statistics.median(group) for group in (times, trial)])
 

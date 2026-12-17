@@ -7,9 +7,10 @@ import time
 from pathlib import Path
 
 from layout import assess, actual_comparison
+from training_gate import check_env, expected_env
 from compute_review import review, combine, missing_dispatch
 from plan_round import compare, plan
-from training_gate import evaluate, require, check_run, check_policy, config as run_config
+from training_gate import evaluate, require, check_run, check_policy, config as run_config, window_mfu
 
 
 def write(path, obj):
@@ -79,8 +80,20 @@ def run(directory, policy, budget, adapter, original=None):
         stem = f"{len(history):04d}-{action}"
         req = directory / (stem + ".request.json")
         out = directory / (stem + ".result.json")
+        if action == "measure" and policy.get("runtime_defaults"):
+            data["expected_env"] = expected_env(policy, data["config"])
         if "sequence_length" in policy:
             data["sequence_length"] = policy["sequence_length"]
+        if "padded_global_batch_size" in policy:
+            data["padded_global_batch_size"] = policy["padded_global_batch_size"]
+        if policy.get("objective") == "window_mfu":
+            data["objective"] = "window_mfu"
+            data["peak_tflops_per_rank"] = policy["peak_tflops_per_rank"]
+            data["flops_counter"] = policy["flops_counter"]
+            if action == "layout":
+                data["search"] = dict(data["search"], objective="window_mfu")
+        if "min_compute_fraction" in policy:
+            data.update(min_compute_fraction=policy["min_compute_fraction"], profile_ranks=policy["profile_ranks"])
         request = json.loads(json.dumps(dict(action=action, id=stem, **data), allow_nan=False))
         if req.exists():
             require(json.loads(req.read_text()) == request, "resume request mismatch")
@@ -109,6 +122,7 @@ def run(directory, policy, budget, adapter, original=None):
         used += 1
         if "oom" in obj:
             failure = obj["oom"]
+            check_env(policy, config, failure.get("runtime_env"))
             rank = failure.get("rank")
             require("run" not in obj and type(rank) is int and 0 <= rank < policy["world_size"]
                     and failure.get("phase") and failure.get("evidence"), "invalid OOM evidence")
@@ -116,6 +130,7 @@ def run(directory, policy, budget, adapter, original=None):
             return None
         record = obj["run"]
         check_run(record, policy)
+        check_env(policy, config, record.get("runtime_env"))
         require(record["run_tag"] not in seen, "run reused")
         seen.add(record["run_tag"])
         if phase == "capacity" and original is None:
@@ -126,6 +141,13 @@ def run(directory, policy, budget, adapter, original=None):
         if capture:
             require(obj.get("archive_verified") is True, "missing verified native archive")
             plan(obj["scan"], {})
+            if "min_compute_fraction" in policy:
+                from compute_share import assess as share
+                share(record, policy)
+                native = obj["scan"]["native_window"]
+                row = next((s for s in record["native_steps"] if s["rank"] == native["rank"]), None)
+                require(row and row["step_trace_time_us"] == obj["scan"]["native_step_trace_time_us"][0],
+                        "compute share differs from primary scan")
             for row in obj["scan"].get("host_pools", []):
                 require(row.get("run_tag") == record["run_tag"] and row["rank"] < record["world_size"]
                         and row["end_step"] <= record["completed_steps"], "wrong Host pool scope")
@@ -143,6 +165,22 @@ def run(directory, policy, budget, adapter, original=None):
             if original["hbm_max_mib"] > policy["hbm_limit_mib"]:
                 result["release_blocked"] = "ORIGINAL_HBM"
             result["next_action"] = plan(baseline["scan"], state)["action"]
+        if policy.get("objective") == "window_mfu":
+            result["objective"] = "window_mfu"
+            if controls:
+                result["control_mfu"] = [window_mfu(x, policy) for x in controls]
+            result["search_complete"] = reason == "EXHAUSTED"
+            if reason != "EXHAUSTED":
+                result["unresolved"] = "Search incomplete. Keep the numerical reference and review remaining work."
+        if controls and "min_compute_fraction" in policy:
+            from compute_share import assess as share
+            result["compute_share"] = share(controls[0], policy)
+            result["search_best"] = kept
+            if not result["compute_share"]["passed"]:
+                result.update(retained={}, search_complete=False, release_blocked="COMPUTE_TARGET_MISSED",
+                              next_action="REDUCE_EXPOSED_AND_FREE")
+                if reason in ("EXHAUSTED", "BOUNDED_GAIN"):
+                    result["status"] = "COMPUTE_TARGET_MISSED"
         write(directory / "summary.json", result)
         return result
 
@@ -195,6 +233,11 @@ def run(directory, policy, budget, adapter, original=None):
         queue = plan(baseline["scan"], state)
         queue["control"] = {k: baseline["run"][k] for k in
                             ("run_tag", "mean_complete_step_ms", "hbm_max_mib", "max_peak_reserved_bytes")}
+        if policy.get("objective") == "window_mfu":
+            queue["control"]["window_mfu"] = [window_mfu(x, policy) for x in controls]
+        if "min_compute_fraction" in policy:
+            from compute_share import assess as share
+            queue["control"]["compute_share"] = share(controls[0], policy)
         queue["control"]["headroom_to_limit_mib"] = policy["hbm_limit_mib"] - baseline["run"]["hbm_max_mib"]
         if diagnostic:
             queue["diagnostic"] = diagnostic
@@ -224,7 +267,7 @@ def run(directory, policy, budget, adapter, original=None):
             if audit["missing_scan"]:
                 return finish("NEEDS_COMPUTE_SCAN")
             if used >= budget:
-                if audit["blocked"] or audit["units"]:
+                if policy.get("objective") == "window_mfu" or audit["blocked"] or audit["units"]:
                     return finish("BUDGET_EXHAUSTED")
                 return finish("BOUNDED_GAIN" if state.get("accepted", False) else "BUDGET_EXHAUSTED")
             if len(attempted) >= budget:
@@ -238,6 +281,31 @@ def run(directory, policy, budget, adapter, original=None):
             require(not plan(baseline["scan"], ledger)["pending"], "unresolved domains")
             exhausted = proposal.get("exhausted") is True
             proposal, ids = combine(proposal, audit, source, trials)
+            if proposal is None:
+                if policy.get("objective") == "window_mfu":
+                    review_data = (diagnostic or queue)["domains"]["profiling"]
+                    open_costs = {k: review_data[k] for k in ("exposed_ms", "comm_ms", "free_ms")
+                                  if review_data[k] > 0}
+                    if open_costs:
+                        evidence = call("residual", profile=tag, config=source, costs=open_costs,
+                                        trials=trials, remaining=budget-used)
+                        require(evidence.get("profile") == tag, "stale residual review")
+                        for key in open_costs:
+                            item = evidence.get("findings", {}).get(key, {})
+                            require(item.get("cause") and item.get("evidence") and
+                                    item.get("state") in ("tested", "blocked", "actionable"),
+                                    "unresolved residual: " + key)
+                            if item["state"] == "tested":
+                                require(any(t.get("rescan") == item.get("rescan") and t.get("rescan")
+                                            for t in trials), "missing measured residual intervention")
+                            else:
+                                require(item.get("next_test"), "missing next test")
+                        if any(evidence["findings"][k]["state"] == "actionable" for k in open_costs):
+                            require(evidence.get("units"), "actionable residual requires a candidate")
+                            proposal, ids = combine(evidence, audit, source, trials)
+                            require(proposal is not None, "no new validated residual candidate")
+                        elif any(evidence["findings"][k]["state"] == "blocked" for k in open_costs):
+                            return finish("NEEDS_NEW_EVIDENCE")
             if proposal is None:
                 if exhausted and not audit["blocked"] and state["status"] != "NOT_VERIFIED":
                     return finish("EXHAUSTED")
@@ -382,7 +450,7 @@ def run(directory, policy, budget, adapter, original=None):
                             profile_rescan=verification["profile_rescan"], local_checks=True)
             state = check(candidates, evidence)
             entry.update(status=state["status"])
-            if state["accepted"]:
+            if state["accepted"] or state.get("search_gain"):
                 kept, baseline, controls = config, trial, candidates
                 diagnostic = None
                 source_run = trial["run"]
