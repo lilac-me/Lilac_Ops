@@ -37,7 +37,7 @@ python3 scripts/run_loop.py "$work" --policy "$policy" --budget "$starts" --seq-
 
 ## 六种动作
 
-已有四动作适配器需增加 layout 和 compute。新协议使用新实验目录。两种动作均由 Agent 或接入的执行器完成，无需用户交接。
+新项目执行器还要支持[自动容量探针](capacity.md)、layout 和 compute。新协议使用新实验目录。两种动作均由 Agent 或接入的执行器完成，无需用户交接。
 
 1. **measure** 以 config 为完整候选覆盖集，空对象为起始基线。每次从固定初态冷启动，禁用上次候选残留；运行无 profiler 窗口，按 [指标契约](closed-loop.md) 返回 `{"run": ...}`。capture 为真还要独立采一个完整 step，按 profiling skill 归档并校验哈希、检查形状/PMU 并运行 `--scan-kernels`，把原生扫描对象填到 scan、核验结果填到 archive_verified。保留文件索引和哈希。若有已测历史最优，优先重建该版本。无法复现先查版本、工作量、硬件、精度和环境差异。
 

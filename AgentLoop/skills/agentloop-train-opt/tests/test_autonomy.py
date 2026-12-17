@@ -9,6 +9,10 @@ from run_loop import write
 
 
 class AutonomyTest(unittest.TestCase):
+    def resume_v2(self, budget):
+        # Exercise persisted searches created before automatic capacity probes.
+        write(self.root / "policy.json", dict(policy=self.sim.policy, budget=budget, layout_protocol=2))
+
     def setUp(self):
         self.sim = test_loop.LoopTest()
         self.sim.setUp()
@@ -27,6 +31,7 @@ class AutonomyTest(unittest.TestCase):
         self.assertEqual(smaller_meshes(dict(mesh_sp=1, run_tag="small"), [], 32), [])
 
     def test_ready_does_not_let_data_only_queue_pass(self):
+        self.resume_v2(8)
         steps = []
         def adapter(req):
             result = self.sim.adapter(req)
@@ -65,6 +70,7 @@ class AutonomyTest(unittest.TestCase):
 
     @patch("polling.time.sleep")
     def test_one_invocation_polls_and_submits_smaller_mesh_after_oom(self, sleep):
+        self.resume_v2(4)
         launched = []
         def adapter(req):
             if req["action"] == "measure":
@@ -114,6 +120,7 @@ class AutonomyTest(unittest.TestCase):
         self.assertEqual(await_result(reconcile, req, path, write), dict(run="completed"))
 
     def test_joint_lower_mesh_reachable_even_without_winning_intermediate(self):
+        self.resume_v2(3)
         def adapter(req):
             if req["action"] == "measure":
                 self.assertEqual(req["window"]["steps"], self.sim.policy["steps"])
@@ -136,6 +143,7 @@ class AutonomyTest(unittest.TestCase):
         self.assertTrue(result["trials"][0]["layout_comparison"]["target_matched"])
 
     def test_requested_mesh_must_actually_run(self):
+        self.resume_v2(3)
         def adapter(req):
             result = self.sim.adapter(req)
             if req["action"] == "measure":

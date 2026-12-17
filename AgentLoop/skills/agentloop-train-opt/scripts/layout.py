@@ -73,7 +73,7 @@ def check_recovery(choice, config, policy):
                 "explain memory alternatives and additional partition")
 
 
-def assess(call, config, failures, trials, remaining, policy, record=None, queue=None, proactive=True):
+def assess(call, config, failures, trials, remaining, policy, record=None, queue=None, proactive=True, probes=None):
     recovering = record is None
     context = {}
     if not recovering:
@@ -83,6 +83,8 @@ def assess(call, config, failures, trials, remaining, policy, record=None, queue
                        reserved_bytes=record["max_peak_reserved_bytes"],
                        domains=queue["domains"])
     pending = smaller_meshes(record, trials, policy["world_size"]) if proactive and not recovering else []
+    if probes:
+        context["capacity_probes"] = probes
     if pending:
         context["simpler_meshes"] = pending
     choice = call("layout", mode="recover" if recovering else "review", config=config,

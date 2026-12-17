@@ -4,6 +4,12 @@
 
 [快速开始](#快速开始) · [怎么许愿](#怎么许愿) · [CANNBot 安装与检查](docs/cannbot.md) · [实机流程与恢复](docs/real-machine-test.md) · [怎样算通过](docs/e2e-acceptance.md)
 
+## 一句话复测
+
+> 用 agentloop-train-opt 从我提供的原始 trial 开始，保持训练语义、真实数据和精度约束，尽量提高整步吞吐与 MFU。请自主完成实验、验证、回退和复测，交付结果和可复用入口。
+
+[自动容量搜索](skills/agentloop-train-opt/references/capacity.md)在首份基线后优先执行。Agent 负责准备项目执行器。先核对请求中出现 capacity_probe，能接回异步作业并继续调度。缺少执行器或实际提交权限时只能做离线分析，不能把安装成功当作端到端通过。
+
 ## 快速开始
 
 在 **Agent 打开的训练代码仓根目录** 执行，使用 Bash、Git 和 Python 3。权重、数据和训练环境可以在远端。下面以 Codex 为例。

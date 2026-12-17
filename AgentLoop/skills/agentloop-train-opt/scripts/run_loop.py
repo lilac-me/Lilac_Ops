@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 from polling import await_result
+import capacity
 from layout import assess, actual_comparison
 from training_gate import check_env, expected_env
 from compute_review import review, combine, missing_dispatch
@@ -72,9 +73,10 @@ def run(directory, policy, budget, adapter, original=None):
         frozen["original"] = original
     lock = directory / "policy.json"
     # Existing directories must replay their exact historical request schema.
-    proactive = not lock.exists() or json.loads(lock.read_text()).get("layout_protocol") == 2
+    protocol = json.loads(lock.read_text()).get("layout_protocol", 1) if lock.exists() else 3
+    proactive = protocol >= 2
     if proactive:
-        frozen["layout_protocol"] = 2
+        frozen["layout_protocol"] = protocol
     if lock.exists():
         require(json.loads(lock.read_text()) == frozen, "policy changed on resume")
     else:
@@ -85,6 +87,8 @@ def run(directory, policy, budget, adapter, original=None):
         stem = f"{len(history):04d}-{action}"
         req = directory / (stem + ".request.json")
         out = directory / (stem + ".result.json")
+        if protocol >= 3 and action == "capacity_probe" and deadline is not None:
+            data.update(deadline_unix=deadline, cleanup_seconds=policy["cleanup_seconds"])
         if proactive and action == "measure":
             data["window"] = {k: policy[k] for k in ("steps", "warmup", "end", "world_size")}
             if deadline is not None:
@@ -119,11 +123,11 @@ def run(directory, policy, budget, adapter, original=None):
         history.append(stem)
         return json.loads(out.read_text())
 
-    def can_start():
+    def can_start(action="measure"):
         if deadline is None:
             return True
         # Already requested work must be reconciled, even after the deadline.
-        if (directory / f"{len(history):04d}-measure.request.json").exists():
+        if (directory / f"{len(history):04d}-{action}.request.json").exists():
             return True
         return time.time() + policy["cold_start_seconds"] + policy["cleanup_seconds"] <= deadline
 
@@ -172,6 +176,8 @@ def run(directory, policy, budget, adapter, original=None):
                       capacity_failures=failures, layouts=layouts, control_config=kept,
                       trials=trials, compute_reviews=audits, original=original["run_tag"] if original else None,
                       control=controls[0]["run_tag"] if controls else None)
+        if protocol >= 3:
+            result["capacity_probes"] = probes
         if state:
             result["last_gate"] = state["status"]
             result["release_gate"] = last_gate
@@ -220,6 +226,12 @@ def run(directory, policy, budget, adapter, original=None):
             audits[tag] = audit
         return audits[tag]
 
+    probes = []
+    simple = None
+    def charge():
+        nonlocal used
+        used += 1
+
     failures, layouts = [], {}
     audits, last_gate = {}, None
     history, trials, seen = [], [], set()
@@ -242,6 +254,14 @@ def run(directory, policy, budget, adapter, original=None):
             continue
         if not controls:
             baseline = obj
+            simple = None
+            if protocol >= 3:
+                # Reserve the second control and a full timed comparison. A probe can never win.
+                simple = capacity.search(call, obj["run"], kept, policy,
+                                         lambda: used + 2 < budget and can_start("capacity_probe"),
+                                         charge, probes)
+                if isinstance(simple, str):
+                    return finish(simple)
         controls.append(obj["run"])
     state = check([])
     if state["status"] != "CONTROL_READY":
@@ -264,8 +284,11 @@ def run(directory, policy, budget, adapter, original=None):
             queue["diagnostic"] = diagnostic
         tag = diagnostic["run_tag"] if diagnostic else baseline["run"]["run_tag"]
         source = diagnostic["config"] if diagnostic else kept
-        if tag not in layouts:
-            layout = assess(call, source, failures, trials, budget-used, policy, source_run, diagnostic or queue, proactive=proactive)
+        if simple is not None:
+            layout, simple = simple, None
+        elif tag not in layouts:
+            layout = assess(call, source, failures, trials, budget-used, policy, source_run, diagnostic or queue,
+                            proactive=proactive, probes=probes)
             if layout["status"] == "blocked":
                 layouts[tag] = layout
                 return finish("LAYOUT_BLOCKED")
