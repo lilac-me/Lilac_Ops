@@ -144,7 +144,7 @@ def collectives(db, compute, path=None):
             overlap += min(end, compute[i][1]) - max(start, compute[i][0])
             i += 1
         wall = (end - start)/1e6
-        event = dict(name=name, op_id=oid, connection_id=conn, start_ns=start, wall_ms=wall,
+        event = dict(name=name, op_id=oid, connection_id=conn, start_ns=start, end_ns=end, wall_ms=wall,
                      exposed_ms=(end-start-overlap)/1e6, timing=breakdown(times[name], start, wall))
         groups[name.split("__", 1)[0], group, ranks, count, dtype, alg].append(event)
         all_events.append(event)

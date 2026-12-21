@@ -1,5 +1,5 @@
 """Bind operator investigations to a measured profile and its exact starting config."""
-from candidates import choose
+from candidates import choose, is_allreduce
 from training_gate import require
 
 
@@ -9,10 +9,14 @@ def review(call, queue, tag, config, remaining, trials):
         return dict(profile=tag, units=[], blocked=[], request=None,
                     missing_scan=queue["domains"]["profiling"]["compute_ms"] > 0)
     families = queue["domains"]["compute"]
+    extra = {}
+    if queue.get("long_call_follow_up"):
+        extra["long_call_follow_up"] = [r for r in queue["long_call_follow_up"]
+                                       if r["signature"]["kind"] == "compute"]
     result = call("compute", profile=tag, config=config, remaining=remaining,
                   skill="agentloop-train-compute", order=queue["compute_order"],
                   profiling=queue["domains"]["profiling"],
-                  families=[dict(index=i, **families[i]) for i in indices], trials=trials)
+                  families=[dict(index=i, **families[i]) for i in indices], trials=trials, **extra)
     require(result.get("profile") == tag, "wrong compute profile")
     units = result.get("units", [])
     require(isinstance(units, list), "compute units must be a list")
@@ -50,7 +54,8 @@ def combine(proposal, audit, config, trials):
             # Do not allow a direct proposal to bypass per-unit dispatch checks.
             require(not any(all(k in target and target[k] == v for k, v in u["changes"].items())
                             for u in units), "submit compute combinations as compatible units")
-            return proposal, []
+            if not is_allreduce(proposal.get("op")) or not choose(units, config, trials):
+                return proposal, []
     system = [] if proposal.get("exhausted") or direct else proposal.get("units", [])
     selected = choose(system + units, config, trials)
     if selected is None:

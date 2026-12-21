@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 from candidates import choose
+from call_review import review_capture, bind_calls, invalidate
 from compute_share import assess
 from plan_round import plan
 from polling import await_result
@@ -50,7 +51,7 @@ def numerical_pair(reference, run, policy):
     return report
 
 
-def profile(record, scan, policy):
+def profile(record, scan, policy, queue=None):
     check_run(record, policy)
     share = assess(record, policy)
     native = scan["native_window"]
@@ -58,7 +59,8 @@ def profile(record, scan, policy):
     require(len(rows) == 1 and scan["native_step_trace_time_us"] == [rows[0]["step_trace_time_us"]],
             "unpaired native scan")
     # The action request must include both collective views and the new compute scan.
-    queue = plan(scan, {})
+    if queue is None:
+        queue = plan(scan, {})
     require(queue["compute_order"]["review"], "need complete kernel scan")
     ranks = list(share["by_rank"].values())
     gap = sum(r["stage_ms"] - r["compute_ms"] / share["target"] for r in ranks)
@@ -82,6 +84,9 @@ def resume(directory, policy, budget, adapter, manifest):
     frozen = dict(spec=spec, policy=policy, sha256={
         k: hashlib.sha256(p.read_bytes()).hexdigest() for k, p in source.items()})
     lock = directory / "continuation.json"
+    protocol = read(lock).get("long_call_protocol", 0) if lock.exists() else 2
+    if protocol:
+        frozen["long_call_protocol"] = protocol
     require(not (directory / "policy.json").exists(), "use separate continuation directory")
     if lock.exists():
         require(read(lock) == frozen, "changed continuation inputs")
@@ -90,11 +95,10 @@ def resume(directory, policy, budget, adapter, manifest):
     original, control, scan = (read(source[k]) for k in ("original", "control", "scan"))
     best, config = control, spec["config"]
     numerical_pair(original, control, policy)
-    current = profile(control, scan, policy)
-    initial_mfu = current["mfu"]
     check_env(policy, config, control["runtime_env"])
     require(control["hbm_max_mib"] <= policy["hbm_limit_mib"], "unsafe starting control")
     history, trials, extra = [], [], []
+    call_reviews = {}
     seen = {control["run_tag"], original["run_tag"]}
 
     def request(action, **fields):
@@ -115,6 +119,21 @@ def resume(directory, policy, budget, adapter, manifest):
         history.append(stem)
         return read(result)
 
+    def inspect(record, capture, cfg, parent):
+        queue = plan(capture, {}, prioritize=protocol >= 2)
+        stats = profile(record, capture, policy, queue)
+        if protocol:
+            review = review_capture(request, directory, history, call_reviews, protocol,
+                                    queue, capture, record, cfg, parent)
+            if review:
+                stats.update(long_call_follow_up=review["follow_up"], long_call_watch=review["watch"],
+                             long_call_reviews=review["reviews"],
+                             worklist=[w for w in queue["worklist"] if w["kind"] != "long_call"])
+        return stats
+
+    current = inspect(control, scan, config, None)
+    initial_mfu = current["mfu"]
+
     def checkpoint(status, action, reason=None):
         # The fastest trial can still miss the share target. Preserve a faster-than-control
         # feasible alternative with its own metrics, without changing replayed requests.
@@ -128,6 +147,8 @@ def resume(directory, policy, budget, adapter, manifest):
                    config=config, gap_ms=current["gap_ms"], mfu=current["mfu"],
                    compute_share=current["share"], starts=len(trials), trials=trials,
                    history=history, reason=reason)
+        if call_reviews:
+            out["long_call_reviews"] = call_reviews
         write(directory / "summary.json", out)
         return out
 
@@ -149,6 +170,12 @@ def resume(directory, policy, budget, adapter, manifest):
             require(obs.get("profile") == name and obs.get("evidence"), "unpaired evidence")
             extra.append(dict(collect=decision["collect"], observation=obs))
             continue
+        if current.get("long_call_follow_up"):
+            try:
+                bind_calls(decision, [], current["long_call_follow_up"])
+            except ValueError:
+                invalidate(directory, history)
+                raise
         candidate = choose(decision["units"], config, [dict(config=spec["config"])] + trials)
         require(candidate, "need new validated unit or specific blocker")
         cfg = candidate["config"]
@@ -170,11 +197,11 @@ def resume(directory, policy, budget, adapter, manifest):
         seen.add(run["run_tag"])
         check_env(policy, cfg, run["runtime_env"])
         require(res.get("archive_verified") is True, "unverified archive")
-        stats = profile(run, res["scan"], policy)
+        stats = inspect(run, res["scan"], cfg, name)
         require(run["profiled_optimizer_step"] == control["profiled_optimizer_step"], "changed profile step")
         paired = numerical_pair(control, run, policy)
         anchor = numerical_pair(original, run, policy)
-        write(directory / (history[-1] + ".audit.json"), dict(control=paired, original=anchor, rescan=stats))
+        write(directory / (entry["request"] + ".audit.json"), dict(control=paired, original=anchor, rescan=stats))
         entry.update(tag=run["run_tag"], mfu=stats["mfu"], fraction=stats["share"]["weighted"],
                      gap_ms=stats["gap_ms"], step_ms=run["mean_complete_step_ms"])
         review = request("verify", before=name, after=run["run_tag"], units=entry["units"],

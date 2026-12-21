@@ -35,6 +35,35 @@ class ContinuationTest(unittest.TestCase):
         r["native_steps"]=[dict(run_tag=tag, rank=0, optimizer_step=4, evidence="native",step_trace_time_us=row)]
         return obj
 
+    def test_continuation_reviews_both_source_and_measured_residual(self):
+        audit = dict(threshold_ns=100000000, counts=dict(communication=1),
+                     events=[dict(id="g", kind="communication", name="hcom_allGather",
+                                  op="hcom_allGather", wall_ms=100)])
+        write(self.path / "scan", dict(self.base["scan"], long_calls=audit))
+        def adapter(q):
+            if q["action"] == "long_call_review":
+                self.assertEqual(q["review_order"], ["g"])
+                return dict(profile=q["profile"], reviews=[dict(ids=["g"], status="candidate",
+                            cause="producer", evidence="trace", next_test="align", opportunity="prefetch")])
+            if q["action"] == "diagnose":
+                self.assertEqual(q["analysis"]["long_call_follow_up"][0]["id"], "g")
+                return dict(profile=q["profile"], forecast="earlier", rollback="restore", units=[
+                    dict(id="prefetch", changes={"prefetch":True}, long_call_ids=["g"], path="PARTIAL",
+                         exposed_ms=10, evidence="trace", local_checks=True)])
+            if q["action"] == "measure":
+                result = self.record(q["id"], 84, 95)
+                result["scan"]["long_calls"] = audit
+                return result
+            self.assertEqual(q["action"], "verify")
+            self.assertEqual(q["analysis"]["long_call_follow_up"][0]["previous_profile"], "control")
+            return dict(after=q["after"], loss_reviewed=True, no_spike=True, hits={"prefetch":1}, evidence="ran")
+        def go(fn):
+            return resume(self.path / "queue", self.policy, 1, fn, self.path / "source")
+        result = go(adapter)
+        self.assertEqual(result["starts"], 1)
+        self.assertEqual(len(result["long_call_reviews"]), 2)
+        self.assertEqual(result, go(lambda req: self.fail("duplicate request")))
+
     def test_gradient_review_is_not_a_percent_rejection(self):
         a,b=run("a"),run("b")
         for idx,(x,y) in enumerate(zip(a["samples"],b["samples"])):

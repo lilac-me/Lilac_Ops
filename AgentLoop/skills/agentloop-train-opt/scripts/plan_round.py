@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 
 from host_review import host_checks, host_review, memory_evidence
+from candidates import is_allreduce
 
 
 def dispatch(domains):
@@ -119,7 +120,78 @@ def compute_order(rows):
     return queues
 
 
-def plan(scan, ledger):
+def long_call_queue(audit, families, reviews):
+    """Force coverage outside top-k. One diagnosis can cover several named events."""
+    events = audit["events"]
+    ids = {row["id"] for row in events}
+    if (len(ids) != len(events) or audit["threshold_ns"] != 100_000_000
+            or Counter(row["kind"] for row in events) != Counter(audit["counts"])):
+        raise ValueError("invalid long-call audit")
+    lookup = {row["kernel"]: i for i, row in enumerate(families)}
+    required = []
+    work = []
+    seen = set()
+    for review in reviews:
+        keys = review.get("ids")
+        if (not isinstance(keys, list) or not keys or len(set(keys)) != len(keys)
+                or set(keys) - ids or seen.intersection(keys)):
+            raise ValueError("unknown or duplicate long-call IDs")
+        if (review.get("status") not in ("candidate", "explained", "blocked")
+                or any(not isinstance(review.get(k), str) or not review[k].strip()
+                       for k in ("cause", "evidence", "opportunity", "next_test"))):
+            raise ValueError("missing long-call diagnosis, opportunity or next test")
+        seen.update(keys)
+    for i, event in enumerate(events):
+        kind = event["kind"]
+        if kind == "compute":
+            required.append(lookup[event["name"]])
+        if event["id"] in seen:
+            continue
+        check = {
+            "compute": "trace Host and device implementation, dependency, exact rewrite and validation",
+            "communication": "separate wait from transit, align peer arrivals, test the producer",
+            "scheduler": "link the enclosing collective, inspect overlap, never add scheduler time",
+        }[kind]
+        skill = "compute" if kind == "compute" else "communication"
+        work.append(dict(kind="long_call", observed_ms=event["wall_ms"], event_id=event["id"],
+                         source=f"long_calls.events[{i}]", skill="agentloop-train-" + skill,
+                         check=check, mandatory=True))
+    return list(dict.fromkeys(required)), work
+
+
+def priority(event):
+    if event["kind"] == "compute":
+        return "primary"
+    parent = event.get("parent") or {}
+    op = parent.get("name") or event.get("op") or event["name"]
+    if is_allreduce(op):
+        return "later"
+    return "support" if event["kind"] == "scheduler" else "primary"
+
+
+def follow_up(audit, reviews):
+    """Keep unresolved occurrences after mandatory review. Never sum nested events."""
+    by_id = {key: r for r in reviews for key in r["ids"]}
+    rows = []
+    for e in audit["events"]:
+        r = by_id.get(e["id"], {})
+        if r.get("status") == "explained":
+            continue
+        keys = ("rank", "kind", "dtype")
+        if e["kind"] == "communication":
+            keys += ("op", "group", "ranks", "elements")
+        else:
+            keys += ("name", "engine", "input_shapes")
+        signature = {k: e[k] for k in keys if k in e}
+        if "op" not in signature:
+            signature["name"] = e["name"]
+        rows.append(dict(id=e["id"], priority=priority(e), signature=signature,
+                         wall_ms=e["wall_ms"], status=r.get("status", "pending"),
+                         next_test=r.get("next_test")))
+    return sorted(rows, key=lambda x: ("primary", "support", "later").index(x["priority"]))
+
+
+def plan(scan, ledger, *, prioritize=True):
     if scan.get("scan_coverage", {}).get("truncated"):
         raise ValueError("preview only: rescan without --limit")
     rows = scan["native_step_trace_time_us"]
@@ -153,6 +225,12 @@ def plan(scan, ledger):
         "memory": memory_evidence(scan),
     }
     order = compute_order(domains["compute"])
+    audit = scan.get("long_calls")
+    mandatory = []
+    if audit is not None:
+        required, mandatory = long_call_queue(audit, domains["compute"], ledger.get("long_call_reviews", []))
+        order["long_calls"] = required
+        order["review"] = list(dict.fromkeys(required + order["review"]))
     state = ledger.get("status", "NEW")
     actions = {
         "NEW": "ESTABLISH_AA",
@@ -194,9 +272,28 @@ def plan(scan, ledger):
     if (state == "ACCURACY_FAILED" and contrast and contrast.get("mesh_changed")
             and not ledger.get("budget_exhausted")):
         action = contrast["check"]
-    return dict(domains=domains, action=action, pending=pending, decisions=decisions, contrast=contrast,
-                compute_order=order,
-                communication_order=communication_order(comms), worklist=dispatch(domains))
+    if mandatory and action in ("DONE", "NEXT_ROUND"):
+        action = "REVIEW_LONG_CALLS"
+    result = dict(domains=domains, action=action, pending=pending, decisions=decisions, contrast=contrast,
+                  compute_order=order, communication_order=communication_order(comms),
+                  worklist=mandatory + dispatch(domains))
+    if audit is not None:
+        result["long_calls"] = audit
+        result["pending_long_calls"] = [item["event_id"] for item in mandatory]
+    if prioritize:
+        # Keep raw measurement rankings and event order intact for forensic use.
+        tiers = {f"communication[{i}]": 3 for i, row in enumerate(comms) if is_allreduce(row.get("op"))}
+        if audit is not None:
+            follow = follow_up(audit, ledger.get("long_call_reviews", []))
+            result["long_call_follow_up"] = follow
+            result["pending_long_calls"] = [r["id"] for r in follow if r["status"] == "pending"]
+            tiers.update({f"long_calls.events[{i}]": {"primary": 0, "support": 1, "later": 3}[priority(e)]
+                          for i, e in enumerate(audit["events"])})
+            if action == "DONE" and any(r["priority"] == "primary" and r["status"] == "candidate"
+                                        for r in follow):
+                result["action"] = "FOLLOW_UP_LONG_CALLS"
+        result["worklist"].sort(key=lambda x: tiers.get(x["source"], 2))
+    return result
 
 
 def collective_changes(before, after):
@@ -307,6 +404,10 @@ def compare(before, after, *, same_optimizer_step=True):
                   collectives=collective_changes(a["communication"], b["communication"]),
                   grew=[k for k in ("compute_ms", "comm_ms", "exposed_ms", "free_ms") if delta[k] > 0],
                   coverage_known=complete, matched_window=matched_window)
+    if "long_calls" in before and "long_calls" in after:
+        result["long_calls"] = {
+            side: {key: scan["long_calls"][key] for key in ("counts", "primary_union_ms", "scheduler_union_ms")}
+            for side, scan in (("before", before), ("after", after))}
     # Preserve the serialized request schema when resuming legacy scans.
     if any("host_memory" in scan or "host_pools" in scan for scan in (before, after)):
         result["host_review"] = host_review(a["memory"], b["memory"], delta, matched_window)
@@ -323,4 +424,8 @@ if __name__ == "__main__":
     result = plan(scan, json.loads(args.ledger.read_text()) if args.ledger else {})
     if args.before:
         result["comparison"] = compare(json.loads(args.before.read_text()), scan)
+    if "long_calls" not in result:
+        result["long_calls_missing"] = "Rescan the native DB. Aggregated rankings cannot certify single calls."
+        if result["action"] in ("DONE", "NEXT_ROUND"):
+            result["action"] = "NEEDS_NATIVE_SCAN"
     print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))

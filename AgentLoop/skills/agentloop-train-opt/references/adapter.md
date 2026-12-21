@@ -110,6 +110,32 @@ queue.layout 对应已核验的布局。所有 units 都叠加在 base_config �
 
 仅互相明确兼容且参数不冲突的改动可组合。没有统一单项百分比门槛。一个改动依赖另一个才能运行时将其视为不可分割的单元。不可拆的已验证方案也可直接给 config 和 local_checks。局部通过、计时合格、达成用户目标和生产收敛是不同结论。最终复测不达绝对目标时返回 TARGET_MISSED，保留证据并重排，不得将较慢的初始参考替换为成功标准。
 
+## 长调用评审
+
+`measure` 的原生 scan 保留 `long_calls`，新采集须使用带 [100 ms 逐次检查](../../agentloop-train-profiling/references/long-calls.md) 的脚本。复制脚本到训练容器时一并复制同目录的 `long_calls.py`。原生采样有命中时，run_loop 在该次 measure 后发送 `long_call_review`，含 profile、optimizer_step、config 和 audit。这个动作读取证据，不启动训练，不计入冷启动。缺少行动接口时由 Agent 按相同协议处理，不能自动填通过。
+
+返回同一 profile 和 reviews。每条包含非空的 ids 列表、status、cause、evidence、opportunity、next_test。status 取 candidate、explained 或 blocked，未能确定根因时写 blocked，在 cause 中写已知事实与缺口。按实际阻塞点估计空间，不能估计时在 opportunity 写明所缺证据。相同原因可共用分析，但所有 ID 必须恰好覆盖一次。举例中的 ID 应替换为当前 audit 的实际值。
+
+```json
+{"profile":"a0","reviews":[{"ids":["communication/12/50000000"],"status":"blocked","cause":"本卡在等待，对端到达时刻未知","evidence":"原生调用 12 及通信时间分解","opportunity":"优先消除上游等待，可回收时间待多卡对齐","next_test":"按通信组和顺序对齐生产者结束时刻，复核下游等待"}]}
+```
+
+`long_call_reviews` 保存在 summary 和后续队列中。独立运行 plan_round 时可把 reviews 列表放入 ledger.long_call_reviews。已完成评审只表示分析有记录，收益与发布仍走原验收。旧请求目录保留回放兼容性，已出具的旧报告需从原生库补扫。
+
+### 从评审到下一轮实验
+
+新目录冻结 `long_call_protocol=2`。先按 `long_call_review.review_order` 检查，`audit.events` 仍保持时间顺序。`previous` 只用于追溯实际起点的待办。每个事件仍须独立给出当前证据。仅在有证据表明无需单独干预时用 explained。已有局部改动、部分减少或根因已知，但仍有可消除的长调用时，继续用 candidate 或 blocked。
+
+- `queue.long_call_follow_up` 逐条列出未解决项。primary 包括计算和非 AllReduce 逻辑通信，support 表示调度证据，later 为 AllReduce 及其调度。候选按关键路径和暴露取舍。通信单元和直接配置给出实际优化对象 `op`，例如 `hcom_allGather`。AllReduce 单独排在其他可执行单元后，不混入首批试验。如果实际改动在慢生产者上，绑定生产者的调用和证据。
+- compute 的 units、propose 的 units 或直接 config 提案用 `long_call_ids` 关联本轮事件。每条 primary candidate 都要由通过局部验证的实验覆盖，或在 propose 返回 `deferred_long_calls`，逐组给出 `ids`、`reason` 和 `evidence`。缺失时只补提案，不重跑测量。已尝试的候选仍有同类长调用，复采要重新说明剩余空间。没有可执行实验且还有主队列候选时返回 NEEDS_NEW_EVIDENCE，不能报 EXHAUSTED。blocked 保留缺口和 next_test，不妨碍其他独立实验。
+- `summary.long_call_reviews[profile]` 保存 follow_up 和 watch，A/A 失败或预算耗尽也保留。通过 rank、算子、输入形状、dtype 或组与元素数匹配观察线索，`previous_profile` 只指示同签名曾触发。没有再次观察到的主队列桶在 `long_call_watch` 留一条历史样例。受控比较还要核对实际步号、Host、调用序、布局、输入和组成员。手工换目录时把上次记录交给适配器，重新核对新 ID。
+
+```json
+{"units":[{"id":"lookup","long_call_ids":["compute/12/111","compute/15/222"]}],"deferred_long_calls":[{"ids":["communication/18/333"],"reason":"缺慢端到达时间","evidence":"rank0/trace.json"}]}
+```
+
+示例只展示关联字段，单元仍需按原协议给出路径、改动、局部校验与证据。
+
 ## 不同框架
 
 - Megatron 原生日志可以提供基准时间与 loss。核实 optimizer step 和 microbatch 的关系，另取真实梯度、样本标识和词元计数。不要从吞吐倒推有效 token。流水并行只在实际计算 loss 的 stage 读取，在统一口径下归约。各 rank 显存都要记录。

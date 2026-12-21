@@ -7,6 +7,10 @@ description: 诊断训练 collective 绝对耗时、尾延迟和暴露，定位�
 
 ## 每轮必查
 
+按[单次 100 ms 排查规则](../agentloop-train-profiling/references/long-calls.md)分别检查逻辑通信和调度任务。小消息等待尖峰要查到达差，长调度任务要查父通信与依赖，完全掩盖也不能跳过。
+
+整网调优优先与计算一起检查 AllGather、ReduceScatter、AllToAll(V) 等通信。按实际原语分派，不能把全部整数消息、标量、名称含 reduce 的调用放到最后。AllReduce 仍按阈值留证和分析，单独针对它的优化默认排在后面。等待发生在 AllReduce 上时，若证据指向前序计算或其他通信，按该生产者的优先级处理。每轮都核对旧桶和新出现的单次长尾，保留绝对耗时、尾延迟和暴露的原始排名。
+
 1. 用 [定量分析](../agentloop-train-profiling/SKILL.md) 的 `collectives`，按 collective、进程组、rank 数、字节、dtype、阶段和调用点分桶。读取每桶的 `hosts` 分组和代表性 Host 链，结合实际 mesh 和 rank 映射确认 DP/FSDP、SP、EP 或 PLE 归属。报告通信区间并集与计算交集，各分桶的 exposed time 可能彼此重叠。
 2. 独立列出按累计耗时和未掩盖时间的排名。逐桶复核 calls、P50/P95/max，按时间顺序和 Host 链展开到层，分开前向、重算和反向。追查大桶、单次尖峰与持续增长，即使暴露为零。总量增长要分辨是调用变多还是单次变慢。暴露下降不能关闭绝对耗时异常。
 3. 对同组配对 rank 对齐同一次 collective，区分 peer 到达差、Host 下发、依赖、传输与缓冲区。单 rank 的小消息长尾需补相邻 rank 证据才能确定根因。

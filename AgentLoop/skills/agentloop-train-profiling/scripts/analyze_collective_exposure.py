@@ -12,6 +12,7 @@ import sys
 from native_host_attribution import host_attribution
 from collective_evidence import collectives
 from host_memory import host_memory
+from long_calls import scan_long_calls
 
 
 def gap_bucket(length):
@@ -57,7 +58,9 @@ def analyze(db, bin_ms=2000, communication_json=None):
         gaps[label][0] += 1
         gaps[label][1] += length
     launches, tails = gap_launch(db, free_intervals)
+    buckets = collectives(db, compute, communication_json)
     return {
+        "long_calls": scan_long_calls(db, steps, native, buckets),
         "native_window": native,
         "steps": [dict(id=i, wall_ms=(end-start)/1e6) for i, start, end in steps],
         "free_buckets": {name: dict(calls=n, ms=ns/1e6) for name, (n, ns) in gaps.items()},
@@ -66,7 +69,7 @@ def analyze(db, bin_ms=2000, communication_json=None):
         "gap_next_launch": launches,
         "long_gap_context": tails,
         "host_memory": host_memory(db, steps, free_intervals),
-        "collectives": collectives(db, compute, communication_json),
+        "collectives": buckets,
     }
 
 

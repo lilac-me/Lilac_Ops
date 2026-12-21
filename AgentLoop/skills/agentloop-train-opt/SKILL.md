@@ -45,6 +45,12 @@ description: 编排大模型训练端到端调优。从真实训练基线和 pro
 
 ## 阶段 1 · 定量诊断并分派
 
+**计算或通信只要单次达到 100 ms 就必须排查。** 按[单次 100 ms 排查规则](../agentloop-train-profiling/references/long-calls.md)独立执行 `long_call_review`。按全量原生区间发现调用，逐条给出原因、证据、可消除的工作和验证方法。每次采集先做，包括 A/A 未通过和回滚的轮次。所有命中的计算族加入必审名单。遗漏项不能用累计排名、资源已满或单卡通信已掩盖解释。
+
+**整网优先处理计算和非 AllReduce 通信。** AllGather、ReduceScatter、AllToAll(V) 等与计算一起看，按关键路径、可消除的暴露和复现情况取舍。小整数消息也可能暴露上游瓶颈。AllReduce 记录实际类型、负载和等待，默认放到后面。调度任务只用来核对父调用和依赖。保留所有原始耗时排序，执行顺序见 `worklist` 和 `long_call_follow_up`。
+
+**每次复采都核对上轮剩余工作。** 在进入下一个布局、优化器或组合前，逐项对照原来几次、现在几次、最慢一次多长、残余由谁产生、时间是否转移。省掉重算时单独复核首次执行。保留版变快或某个算子掉出前五，仍要追踪未解决的调用。主队列的可试项要关联具体实验或有证据的延期原因。缺证据项保留下次验证，未再触发的桶留在观察清单。旧目录、跨阶段或手工接续时，从上轮 summary 导入线索，按本次原始事件重新评审，禁止沿用旧结论。详见[长调用评审](references/adapter.md#长调用评审)。
+
 先按 [定量分析的统一扫描](../agentloop-train-profiling/references/native-profile.md) 运行 `--scan-kernels`，无需指定热点。以 Computing、已/未重叠通信、Free、跨 shape kernel family、Host 父算子和归因覆盖率提出候选。用 [plan_round.py](scripts/plan_round.py) 生成全领域队列，逐项记录执行、延期或不适用及证据。按证据加载对应子 Skill：
 
 | 证据或目标 | 交给 | 返回给总入口 |

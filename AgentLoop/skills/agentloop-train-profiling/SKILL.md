@@ -5,6 +5,8 @@ description: 采集和验收训练 profiling，量化 Computing、通信覆盖�
 
 # 训练性能定量分析
 
+**每次采集先执行[单次 100 ms 排查规则](references/long-calls.md)。** 计算、逻辑通信和通信调度逐次检查，包含完全掩盖的调用与 AI CPU 回退。先看 `long_calls`，再读常规排名。
+
 1. 固定 checkpoint、数据顺序、seed、精度、实际进程环境和有效工作量。每个方案先用无 profiler 的完整 optimizer step 建立端到端基准，记录 warmup、稳态窗口、全 rank 步时、物理及监督 token、loss/grad、峰值显存。并行参数有意变化时记录真实 mesh 和计数口径。
 2. 另开 profile。优先训练框架原生 profiler，也可接 AgentLoop TrainingHook。设备热点用 Level1、Text、PipeUtilization、`record_shapes=True`；需要 Host 堆栈或 CANNBot 契约时开 `with_stack`。通用排查默认预热后采一个完整 optimizer step，配对通信或慢 rank 诊断再采同组 rank。CANNBot 整网模板的采样步数取模板及任务要求。用 `step_trace_time.csv` 确认真实采样范围。
 3. 用 [区间分析脚本](scripts/analyze_collective_exposure.py) 的 `--scan-kernels` 生成一份报告，读取同目录的原生 Step CSV（如有），同时扫描 Free、collective 绝对与未掩盖耗时、算子 shape 桶、跨 shape family 与 Host 归因。原生 CSV 中 Stage 等于 Computing + Communication(Not Overlapped) + Free。多轨 Totals 可能重复计时。核对跨 shape 和同一 Host 链的流并发度与时间区间并集，区分真实重叠与多条流串行执行。将高位算子交给 [计算算子技能](../agentloop-train-compute/SKILL.md)。

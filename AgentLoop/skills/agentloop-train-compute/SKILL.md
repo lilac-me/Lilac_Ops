@@ -5,6 +5,10 @@ description: 定位训练真实算子及融合机会，按 shape、实现语言�
 
 # 训练计算算子
 
+按[单次 100 ms 排查规则](../agentloop-train-profiling/references/long-calls.md)处理 `compute_order.long_calls` 中的全部算子族。逐次检查真实派发路径，特别留意 AI CPU 实现、动态输出和排序去重。保留 ID 排序、重复键、逆索引和反向归并语义。
+
+复用、缓存和重计算策略变更后，把已经消除的重复调用与仍须执行的首次调用分开核对。列出每类的调用次数、单次最大值、区间并集及通信外耗时，核对下游等待。命中复用计数只能说明对应路径生效。剩余长调用继续给出候选或证据缺口，即使全步已提速、该算子族排名下降。
+
 总入口的 compute 请求由 Agent 主动完成。先核对请求引用的实际布局与 profile，再查 order.review 中每个算子族，必要时扩展到依赖的融合子图。按 [适配器协议](../agentloop-train-opt/references/adapter.md) 返回局部验证通过的单元、排除依据与阻塞项。中间不等用户确认热点。核对 kernel 的设备任务类型与 Host 调用，先分离 HCCL 调度任务。原生算子可从调用方消除冗余、改变布局或减少拷贝，生成新实现时必须进入相应的 CANNBot 事务。
 
 1. 优先使用总入口 `--scan-kernels` 的报告，也可独立运行 [rank_device_kernels.py](scripts/rank_device_kernels.py)。先看跨 shape 的 `kernel_families`，再读 shape 分桶、Host 分组和样例关联。检查调用少却占用长时间的 AI CPU/Vector kernel。用 `sample_connection_id`、Host 链及真实 dispatch 定位源码；关联不足时进一步查 torch_to_npu / CANN API。去交叠的区间排序用于筛选候选。

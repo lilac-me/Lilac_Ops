@@ -12,6 +12,8 @@ from layout import assess, actual_comparison
 from training_gate import check_env, expected_env
 from compute_review import review, combine, missing_dispatch
 from plan_round import compare, plan
+from call_review import review_capture, bind_calls, invalidate
+from candidates import is_allreduce
 from training_gate import evaluate, require, check_run, check_policy, config as run_config, window_mfu
 
 
@@ -77,6 +79,10 @@ def run(directory, policy, budget, adapter, original=None):
     proactive = protocol >= 2
     if proactive:
         frozen["layout_protocol"] = protocol
+    call_protocol = json.loads(lock.read_text()).get("long_call_protocol", 0) if lock.exists() else 2
+    prioritize = call_protocol >= 2
+    if call_protocol:
+        frozen["long_call_protocol"] = call_protocol
     if lock.exists():
         require(json.loads(lock.read_text()) == frozen, "policy changed on resume")
     else:
@@ -131,7 +137,7 @@ def run(directory, policy, budget, adapter, original=None):
             return True
         return time.time() + policy["cold_start_seconds"] + policy["cleanup_seconds"] <= deadline
 
-    def measure(config, capture, phase="trial"):
+    def measure(config, capture, phase="trial", parent=None):
         nonlocal used, original
         require(used < budget, "budget exhausted")
         obj = call("measure", config=config, capture=capture, phase=phase,
@@ -157,7 +163,11 @@ def run(directory, policy, budget, adapter, original=None):
             return None
         if capture:
             require(obj.get("archive_verified") is True, "missing verified native archive")
-            plan(obj["scan"], {})
+            scan = obj["scan"]
+            queue = plan(scan, {}, prioritize=prioritize)
+            # Review every captured run, even when the second control later fails A/A.
+            review_capture(call, directory, history, call_reviews, call_protocol,
+                           queue, scan, record, config, parent)
             if "min_compute_fraction" in policy:
                 from compute_share import assess as share
                 share(record, policy)
@@ -170,6 +180,16 @@ def run(directory, policy, budget, adapter, original=None):
                         and row["end_step"] <= record["completed_steps"], "wrong Host pool scope")
         return obj
 
+    def reviewed_plan(obj, state):
+        review = call_reviews.get(obj["run"]["run_tag"])
+        if not review:
+            return plan(obj["scan"], state, prioritize=prioritize)
+        queue = plan(obj["scan"], dict(state, long_call_reviews=review["reviews"]), prioritize=prioritize)
+        queue["long_call_reviews"] = review["reviews"]
+        if prioritize:
+            queue.update(long_call_follow_up=review["follow_up"], long_call_watch=review["watch"])
+        return queue
+
     def finish(reason):
         retained = kept if any(t["status"] == "BOUNDED_GAIN" for t in trials) else {}
         result = dict(status=reason, retained=retained, starts=used, history=history,
@@ -178,12 +198,14 @@ def run(directory, policy, budget, adapter, original=None):
                       control=controls[0]["run_tag"] if controls else None)
         if protocol >= 3:
             result["capacity_probes"] = probes
+        if call_reviews:
+            result["long_call_reviews"] = call_reviews
         if state:
             result["last_gate"] = state["status"]
             result["release_gate"] = last_gate
             if original["hbm_max_mib"] > policy["hbm_limit_mib"]:
                 result["release_blocked"] = "ORIGINAL_HBM"
-            result["next_action"] = plan(baseline["scan"], state)["action"]
+            result["next_action"] = reviewed_plan(baseline, state)["action"]
         if policy.get("objective") == "window_mfu":
             result["objective"] = "window_mfu"
             if controls:
@@ -236,7 +258,7 @@ def run(directory, policy, budget, adapter, original=None):
         used += 1
 
     failures, layouts = [], {}
-    audits, last_gate = {}, None
+    audits, call_reviews, last_gate = {}, {}, None
     history, trials, seen = [], [], set()
     kept, used = {}, 0
     state, controls, diagnostic = {}, [], None
@@ -274,7 +296,7 @@ def run(directory, policy, budget, adapter, original=None):
     source_run = baseline["run"]
     source_scan = baseline["scan"]
     while True:
-        queue = plan(baseline["scan"], state)
+        queue = reviewed_plan(baseline, state)
         queue["control"] = {k: baseline["run"][k] for k in
                             ("run_tag", "mean_complete_step_ms", "hbm_max_mib", "max_peak_reserved_bytes")}
         if policy.get("objective") == "window_mfu":
@@ -285,6 +307,9 @@ def run(directory, policy, budget, adapter, original=None):
         queue["control"]["headroom_to_limit_mib"] = policy["hbm_limit_mib"] - baseline["run"]["hbm_max_mib"]
         if diagnostic:
             queue["diagnostic"] = diagnostic
+            if prioritize:
+                for key in ("long_call_follow_up", "long_call_watch"):
+                    queue[key] = diagnostic.get(key, [])
         tag = diagnostic["run_tag"] if diagnostic else baseline["run"]["run_tag"]
         source = diagnostic["config"] if diagnostic else kept
         if simple is not None:
@@ -321,6 +346,13 @@ def run(directory, policy, budget, adapter, original=None):
                 return finish("PROPOSAL_LIMIT")
             proposal = call("propose", queue=queue, retained=kept, base_config=source,
                             trials=trials, remaining=budget-used)
+            follow = queue.get("long_call_follow_up", [])
+            if follow:
+                try:
+                    bind_calls(proposal, audit["units"], follow)
+                except ValueError:
+                    invalidate(directory, history)
+                    raise
             decisions = dict(proposal["decisions"])
             decisions["compute"] = dict(state="tested" if not audit["blocked"] else "deferred",
                                         reason="profile review", evidence=audit["request"] or tag)
@@ -354,6 +386,8 @@ def run(directory, policy, budget, adapter, original=None):
                         elif any(evidence["findings"][k]["state"] == "blocked" for k in open_costs):
                             return finish("NEEDS_NEW_EVIDENCE")
             if proposal is None:
+                if any(r["priority"] == "primary" and r["status"] == "candidate" for r in follow):
+                    return finish("NEEDS_NEW_EVIDENCE")
                 if exhausted and not audit["blocked"] and state["status"] != "NOT_VERIFIED":
                     return finish("EXHAUSTED")
                 return finish("NEEDS_NEW_EVIDENCE")
@@ -375,7 +409,7 @@ def run(directory, policy, budget, adapter, original=None):
         if not can_start():
             entry.update(status="DEFERRED")
             return finish("TIME_BUDGET")
-        trial = measure(config, True)
+        trial = measure(config, True, parent=tag)
         if trial is None:
             state = dict(status="MEMORY_FAILED")
             entry.update(status="MEMORY_FAILED", failure=history[-1])
@@ -384,7 +418,7 @@ def run(directory, policy, budget, adapter, original=None):
         candidates = [trial["run"]]
         state = check(candidates)
         # Even a rejected combination has useful evidence for the next split.
-        rescan = plan(trial["scan"], state)
+        rescan = reviewed_plan(trial, state)
         step = trial["run"].get("profiled_optimizer_step")
         host_scan = "host_memory" in trial["scan"] or "host_pools" in trial["scan"]
         valid_step = type(step) is int and step > 0
@@ -409,6 +443,8 @@ def run(directory, policy, budget, adapter, original=None):
             {k: bucket[k] for k in ("op", "group", "ranks", "elements", "dtype", "algorithm",
                                     "absolute_grew", "delta")}
             for bucket in rescan["comparison"]["collectives"]["buckets"] if bucket["review"]]
+        if prioritize:
+            entry["communication_review"].sort(key=lambda row: is_allreduce(row.get("op")))
         if stream_kernels:
             changes = {row["kernel"]: row["concurrency"] for row in rescan["comparison"]["families"]}
             rescan["stream_checks"] = {k: same_step and changes.get(k, {}).get("overlap_verified", False)
@@ -473,6 +509,9 @@ def run(directory, policy, budget, adapter, original=None):
                                   compute_order=rescan["compute_order"])
                 if "host_review" in rescan:
                     diagnostic["host_review"] = rescan["host_review"]
+                for key in ("long_call_follow_up", "long_call_watch", "long_call_reviews", "long_calls"):
+                    if prioritize and key in rescan:
+                        diagnostic[key] = rescan[key]
             continue
         while len(candidates) < policy["pairs"]:
             if len(controls) == len(candidates):

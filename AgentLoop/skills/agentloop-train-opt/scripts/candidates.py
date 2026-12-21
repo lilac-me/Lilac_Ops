@@ -4,6 +4,16 @@ import json
 import math
 
 
+def is_allreduce(op):
+    """Use the logical operation, never message dtype or size, to set priority."""
+    name = str(op).split("__", 1)[0].lower().replace("_", "")
+    for prefix in ("hcom", "hccl", "nccl"):
+        if name.startswith(prefix):
+            name = name[len(prefix):]
+            break
+    return name in ("allreduce", "allreduceaicpukernel")
+
+
 def choose(items, retained, trials):
     """Each unit carries its own dependency closure. Only combine explicit opt-ins."""
     def key(config):
@@ -25,10 +35,12 @@ def choose(items, retained, trials):
         if not isinstance(unit["changes"], dict) or not unit["changes"]:
             raise ValueError("expected atomic changes")
         ready.append(unit)
-    ready.sort(key=lambda u: (u["path"] != "CRITICAL", -u["exposed_ms"], u["id"]))
+    ready.sort(key=lambda u: (is_allreduce(u.get("op")), u["path"] != "CRITICAL",
+                              -u["exposed_ms"], u["id"]))
 
     def compatible(a, b):
-        return (a["id"] in b.get("compatible", []) and b["id"] in a.get("compatible", [])
+        return (is_allreduce(a.get("op")) == is_allreduce(b.get("op"))
+                and a["id"] in b.get("compatible", []) and b["id"] in a.get("compatible", [])
                 and all(k not in b["changes"] or b["changes"][k] == v
                         for k, v in a["changes"].items()))
 
@@ -48,6 +60,8 @@ def choose(items, retained, trials):
                 group.append(other)
         groups.append(group)
     groups.extend([u] for u in ready)
+    # Even a split or compatible set must not spend the first trial on AllReduce.
+    groups.sort(key=lambda group: is_allreduce(group[0].get("op")))
     for group in groups:
         if not all(compatible(a, b) for a, b in combinations(group, 2)):
             continue
