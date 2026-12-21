@@ -34,7 +34,8 @@ def choose(items, retained, trials):
 
     # A failed set is split before trying new, unrelated combinations.
     groups = []
-    if trials and trials[-1].get("status") in ("ACCURACY_FAILED", "MEMORY_FAILED", "NO_E2E_GAIN"):
+    if trials and trials[-1].get("status") in ("ACCURACY_FAILED", "MEMORY_FAILED", "NO_E2E_GAIN",
+                                                "RUN_FAILED", "NOT_VERIFIED", "LOSS_REVIEW_REQUIRED", "GRAD_REVIEW_REQUIRED"):
         last = trials[-1].get("units", [])
         bad = [u for u in ready if u["id"] in last]
         if len(bad) > 1:

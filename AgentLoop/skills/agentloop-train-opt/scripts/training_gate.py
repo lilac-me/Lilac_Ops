@@ -91,7 +91,10 @@ def check_policy(policy):
         require(type(policy[key]) is int, f"invalid {key}")
     require(0 <= policy["warmup"] < policy["end"] <= policy["steps"], "timing window")
     require(policy["pairs"] >= 3 and policy["world_size"] > 0, "invalid pair or rank count")
+    require(policy.get("grad_mode", "bounded") in ("bounded", "no_spike"), "unknown grad_mode")
     for k in ("loss", "grad_norm"):
+        if k == "grad_norm" and policy.get("grad_mode") == "no_spike" and k not in policy:
+            continue
         atol, rtol = policy[k]
         number(atol)
         number(rtol)
@@ -121,7 +124,8 @@ def drift(a, b, policy):
     pairs = list(zip(steps(a, policy), steps(b, policy)))
     report = {}
     for k in ("loss", "grad_norm"):
-        atol, rtol = map(number, policy[k])
+        observe = k == "grad_norm" and policy.get("grad_mode") == "no_spike"
+        atol, rtol = map(number, policy.get(k, (0, 0)) if observe else policy[k])
         idx = int(k == "grad_norm")
         errors = []
         for x, y in pairs:
@@ -137,6 +141,20 @@ def drift(a, b, policy):
         report[k] = dict(first_failure=bad[0] if bad else None,
                          failed_steps=sorted({e["step"] for e in bad}),
                          worst=max(errors, key=lambda e: e["absolute"] - e["bound"]))
+        if observe:
+            # Relative drift is descriptive. Surface new upward excursions for
+            # review, including rank extremes and the right edge of a short run.
+            def series(row):
+                return [number(row[k])] + [number(v) for v in row.get("rank_range", [[], []])[1]]
+            rising = []
+            for i, (ref, obs) in enumerate(pairs):
+                old = series(pairs[i-1][1]) if i else []
+                if any(v > u and (j >= len(old) or v > old[j])
+                       for j, (u, v) in enumerate(zip(series(ref), series(obs)))):
+                    rising.append(obs["step"])
+            report[k].update(mode="no_spike", review_steps=rising,
+                             annotated_steps=report[k]["failed_steps"] if k in policy else [],
+                             failed_steps=[])
     return report
 
 
@@ -280,6 +298,15 @@ def evaluate(policy, controls, candidates, evidence, original=None):
             or not all(evidence.get(k) is True for k in
                        ("dispatch_verified", "local_checks", "profile_rescan", "resources_verified"))):
         return dict(result, status="NOT_VERIFIED")
+    if policy.get("grad_mode") == "no_spike":
+        # A shape/layout change can legitimately move norms. Ask the adapter
+        # for its paired loss/gradient review, never a percentage override.
+        flagged = [d["grad_norm"]["review_steps"] for d in aa + anchor_controls + ab + anchor_candidates]
+        if any(flagged):
+            review = evidence.get("gradient_review") or {}
+            if not (review.get("runs") == evidence["runs"] and review.get("evidence")
+                    and review.get("no_spike") is True):
+                return dict(result, status="GRAD_REVIEW_REQUIRED", review_steps=flagged)
     passed = min(gains) >= floor and min(gains) > noise
     if "window_mfu" in result:
         score = result["window_mfu"]

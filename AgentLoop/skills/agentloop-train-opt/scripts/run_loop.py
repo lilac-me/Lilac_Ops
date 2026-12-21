@@ -200,6 +200,9 @@ def run(directory, policy, budget, adapter, original=None):
                               next_action="REDUCE_EXPOSED_AND_FREE")
                 if reason in ("EXHAUSTED", "BOUNDED_GAIN"):
                     result["status"] = "COMPUTE_TARGET_MISSED"
+        if diagnostic:
+            result["diagnostic_best"] = {k: diagnostic[k] for k in ("run_tag", "config", "mean_complete_step_ms")}
+            result["diagnostic_best"]["rescan"] = diagnostic["rescan"]
         if reason == "LAYOUT_BLOCKED" and layouts[tag].get("unresolved"):
             result.update(search_complete=False, next_action="BUILD_SMALLER_LAYOUT_PROBES",
                           unresolved_meshes=layouts[tag]["unresolved"])
@@ -236,7 +239,7 @@ def run(directory, policy, budget, adapter, original=None):
     audits, last_gate = {}, None
     history, trials, seen = [], [], set()
     kept, used = {}, 0
-    state, controls = {}, []
+    state, controls, diagnostic = {}, [], None
     # The first timed control doubles as the capacity probe. Never repeat a known OOM for A/A.
     while len(controls) < 2:
         if used >= budget:
@@ -451,7 +454,12 @@ def run(directory, policy, budget, adapter, original=None):
             entry.update(status="NOT_VERIFIED")
             state = dict(status="NOT_VERIFIED")
             continue
-        if state["status"] in ("TARGET_MISSED", "DIAGNOSTIC_ONLY"):
+        if (policy.get("screen_below_target") is True and state["status"] == "SCREEN_ONLY"
+                and "compute_share" in state and not state["compute_share"]["passed"]):
+            # Preserve A0 and A. Rescan the fastest verified diagnostic immediately.
+            state = dict(state, status="COMPUTE_TARGET_MISSED")
+            entry.update(status=state["status"], compute_share=state["compute_share"])
+        if state["status"] in ("TARGET_MISSED", "DIAGNOSTIC_ONLY", "COMPUTE_TARGET_MISSED"):
             # Expose the fastest screened profile without changing A, A0 or the retained config.
             ms = trial["run"]["mean_complete_step_ms"]
             if ms < baseline["run"]["mean_complete_step_ms"] and (
@@ -515,6 +523,8 @@ def main():
     parser.add_argument("directory", type=Path)
     parser.add_argument("--policy", type=Path, required=True)
     parser.add_argument("--budget", type=int, required=True)
+    parser.add_argument("--continue-from", type=Path,
+                        help="diagnostic continuation from a measured profile and original reference")
     parser.add_argument("--original", type=Path, help="frozen numerical reference when starting from another control")
     parser.add_argument("--seq-length", help="global sequence length in tokens or K, fixed across the search")
     parser.add_argument("--adapter", nargs=argparse.REMAINDER)
@@ -543,6 +553,13 @@ def main():
             parser.error(str(exc))
         if policy.setdefault("sequence_length", length) != length:
             parser.error("--seq-length conflicts with policy.sequence_length")
+    if args.continue_from:
+        if args.original:
+            parser.error("put original in the continuation manifest")
+        from continue_search import resume
+        result = resume(args.directory.resolve(), policy, args.budget, invoke, args.continue_from)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 2  # Screening cannot authorize a release.
     result = run(args.directory.resolve(), policy, args.budget, invoke,
                  json.loads(args.original.read_text()) if args.original else None)
     print(json.dumps(result, ensure_ascii=False, indent=2))

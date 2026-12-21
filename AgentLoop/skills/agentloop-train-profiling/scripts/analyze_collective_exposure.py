@@ -50,6 +50,7 @@ def analyze(db, bin_ms=2000, communication_json=None):
     free_intervals = list(db.execute(
         "SELECT startNs, endNs FROM OVERLAP_ANALYSIS WHERE type=3 ORDER BY startNs"
     ))
+    native = native_window(db, steps)
     for start, end in free_intervals:
         length = end - start
         label = gap_bucket(length)
@@ -57,7 +58,7 @@ def analyze(db, bin_ms=2000, communication_json=None):
         gaps[label][1] += length
     launches, tails = gap_launch(db, free_intervals)
     return {
-        "native_window": native_window(db, steps),
+        "native_window": native,
         "steps": [dict(id=i, wall_ms=(end-start)/1e6) for i, start, end in steps],
         "free_buckets": {name: dict(calls=n, ms=ns/1e6) for name, (n, ns) in gaps.items()},
         "free_by_step_position": free_by_step(steps, free_intervals, bin_ms * 1_000_000),
