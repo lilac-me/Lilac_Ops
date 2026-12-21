@@ -1,22 +1,26 @@
-# AgentLoop Inference Optimization (V2)
+# AgentLoop Inference Optimization V3
 
-独立的大模型推理系统优化工程，首个后端为 vLLM-Ascend。算子仅是一个优化场景；不依赖训练分支、训练 Hook、Megatron/FSDP 或 Loss/Step Time 验收。
+面向 vLLM-Ascend 的多领域推理优化。沿用 [agentloop-infer-opt](skills/agentloop-infer-opt/SKILL.md) 单一入口与原版 CANNBot。先按真实负载收敛系统配置，再以真实 Shape 开展算子优化。跨领域任务按优先级、在途数与近期接受情况分配会话，同时活跃的 Worker 数量可以超过设备数量。
 
-## V2：先系统、后算子，并发探索
+## 快速开始
 
-V2 从 `agentloop-infer-opt-lite` 派生。先在目标工作负载下收敛 TP/EP/DP、Graph、多流策略，再冻结真实 prefill/decode/mixed Shape，选取多个独立热点，交由多个 DeepSeek/CANNBot Worker 并行探索，最后逐点集成并用 AISBench 验证整网。仍使用 `agentloop-infer-opt` 主入口，不嵌套 CANNBot 的全局 workflow。
+[动态 Worker 池与适配器接入](docs/v3-adaptive-pool.md) · [优化原则](skills/agentloop-optimization-principles/SKILL.md) · [验收标准](docs/e2e-acceptance.md) · [V2 兼容入口](docs/v2-system-first.md)
 
-具体操作、运行命令、资源隔离要求和未闭合能力见 [V2 实施说明](docs/v2-system-first.md)。[系统优化 Skill](skills/inference-model-skills/system-optimization/agentloop-infer-system-opt/SKILL.md) 负责对接经过版本核实的 CANNBot parallel、graph、multi-stream、perf-breakdown 原子技能；这些上游插件未直接复制到本仓库。新增 `plugins/ops/engine/serial_acceptance.py` 维护单 Writer 的增量整网验收与回滚凭据；新增 `plugins/ops/engine/dispatch_operator_batch.py`，只并行派发已核定 task；不自动申请 NPU、不修改模型源码、不代替精度或 AISBench 验收。
+在 AgentLoop 目录先跑本机模拟，使用合成数据，无需 API 或 NPU。
 
-## 快速开始（推荐）
+```bash
+python3 plugins/ops/engine/tests/simulate_pool.py --demo "$(mktemp -d)/demo"
+```
 
-**V2 主流程：** [agentloop-infer-opt](skills/agentloop-infer-opt/SKILL.md)：建立基线 → 在目标资源/负载下筛选并行策略（本轮 8 卡）→ Graph/多流检查 → 冻结真实 Shape → 选取首批 Top-3 → 多 DeepSeek/CANNBot 独立优化 → 串行整网 AISBench Accept/Rollback → 更新热点或收尾。init 同时注册 [优化原则](skills/agentloop-optimization-principles/SKILL.md)，无需新增入口。用一份 [轻量记录](skills/agentloop-optimization-principles/references/decision-record.md) 保存进度。
+- [adaptive_pool.py](plugins/ops/engine/adaptive_pool.py) 分开限制提案会话、离线编译和设备验证。任务可来自 kernel、graph、communication、scheduler、host、memory、parallel、multi_stream 和 spec_decode。
+- [trial_runner.py](plugins/ops/engine/trial_runner.py) 在同一组设备上串行接入、检查命中和精度，校验配对 AISBench JSON/CSV，拒绝后调用恢复适配器。旧候选需按最新父版本重验，执行形态变化触发重采。
+- 真实服务、硬隔离、CANNBot 和 AISBench 需接入本机可信命令。只有一体式算子 CLI 时保留原有 dispatch_operator_batch.py 入口。未接入的领域不能宣称已执行。
 
 **Codex + DeepSeek 的分工：** Codex 读取主 skill，负责运行模型、识别热点、准备真实输入、接入候选、整网验证和异常恢复；DeepSeek 通过已有 API/Agent CLI 调用原版 CANNBot skills，自主完成算子实现和原版 verify/benchmark。复杂 attention/MoE 计算核与其他融合机会一起按热点尝试，有收益就按 prefill/decode 分支保留，否则复用原实现。优化模型版本和调用入口沿用用户配置，Codex 不另写一套数值优化流程或干扰内层迭代。
 
-实机测试步骤及排障：[实机测试教程](docs/real-machine-test.md)。 正式整网性能验收优先采用 AISBench，现有 vLLM benchmark 用于采集与冒烟；已有单次结果校验器，完整回归编排待实现。
+实机测试步骤及排障：[实机测试教程](docs/real-machine-test.md)。 正式整网性能验收优先采用 AISBench，现有 vLLM benchmark 用于采集与冒烟；V3 支持通过适配器调用配对回归。
 
-采用**两个 CANNBot 算子插件各自的 init.sh + AgentLoop 自身 init.sh** 和 Agent 对话入口，完整安装步骤见 [V2 初始化](docs/v2-system-first.md#初始化cannbot-两次-initsh--agentloop-一次-initsh)。采用项目级 init + Agent 对话入口，支持 Codex、Claude Code 和 OpenCode。以下以 Codex 为例；不修改全局配置，不覆盖项目已有同名 Skill，不自动拉取 CANNBot 或安装 NPU 环境。
+采用**两个 CANNBot 算子插件各自的 init.sh + AgentLoop 自身 init.sh** 和 Agent 对话入口，完整安装步骤见 [V3 初始化](docs/v3-adaptive-pool.md#实机入口)。采用项目级 init + Agent 对话入口，支持 Codex、Claude Code 和 OpenCode。以下以 Codex 为例；不修改全局配置，不覆盖项目已有同名 Skill，不自动拉取 CANNBot 或安装 NPU 环境。
 
 ```bash
 # 务必先分别安装原版 Triton 和 Ascend C 两套 CANNBot 插件（两次 init.sh），并核对版本/工具支持；此处只是 AgentLoop 第三次 init
@@ -29,15 +33,15 @@ codex
 
 在 Agent 中输入：
 
-> 使用 agentloop-infer-opt V2。本轮以 8 卡为资源约束，先用真实推理工作负载与 AISBench 筛选 TP/EP/DP 以及 Graph/多流配置，再冻结 Prefill/Decode 的真实 Shape 并选首批 3 个可执行热点。派给独立 DeepSeek/CANNBot Worker 并行优化、走原版 Verify/Benchmark；由 Codex 逐个接入当前 Incumbent，AISBench 实测有收益且精度/SLO 通过才 ACCEPT，否则恢复并记录局部成果。按用户探索边界收尾，不能把 CLI 退出当作验收。
+> 使用 agentloop-infer-opt V3，在实际设备、API 和时间预算内先收敛系统配置，再根据真实 Profiling 选择独立的跨领域任务，动态调整 DeepSeek Worker 数量。先核对本机适配器和隔离条件，算子复用原版 CANNBot Verify/Benchmark。逐个接入当前保留版本，确认执行命中、精度、AISBench 增益及 SLO，失败则恢复并核验。变更执行形态时先重采，达到探索边界后收尾。
 
 Agent 负责按 Skill 编排内部脚本；用户无需手工拼接多个 Python 命令。实际启动参数、真实源码与 NPU 环境不能猜测。双插件仍需在相同 Agent 环境中提前按上游方式安装；init 仅提示项目本地依赖检测结果，不能验证 marketplace/global 安装或 NPU 可用性。现有 Triton 训练链路需要真实 latency Index.md（配置 latency_index）。当前生成/融合的自动集成与推理完整回归编排仍未闭合，不承诺一句话已能全自动完成所有优化。高级 Python 入口保留用于调试。
 
 初始化脚本的本地 smoke test：`bash scripts/test_init.sh`。
 
-## 当前开发优先级：V2 系统配置与算子闭环
+## 系统配置与算子闭环
 
-训练与推理分别维护独立工程。V2 将并行策略筛选、Graph/多流分析纳入主流程，并保留真实 Profiling → 热点/融合 → CANNBot Triton/Ascend C → 原版精度/性能验证 → 隔离集成 → 串行整网回归/回滚。系统原子 Skill 目前只有适配规范，尚未完成真实插件执行桥接；不把流程说明误称为已完成自动执行器。没有真实 NPU 联合测试与重复回归，不宣称稳定。
+训练与推理分别维护独立工程。V3 延续 V2 的设计，将并行策略筛选、Graph/多流分析纳入主流程，并保留真实 Profiling → 热点/融合 → CANNBot Triton/Ascend C → 原版精度/性能验证 → 隔离集成 → 串行整网回归/回滚。系统原子 Skill 目前只有适配规范，尚未完成真实插件执行桥接；不把流程说明误称为已完成自动执行器。没有真实 NPU 联合测试与重复回归，不宣称稳定。
 
 ## 能力规划
 

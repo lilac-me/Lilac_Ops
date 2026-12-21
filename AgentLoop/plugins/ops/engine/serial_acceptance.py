@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""V2 serial acceptance ledger. Orchestrates evidence, not model patching or AISBench.
+"""V2/V3 serial acceptance ledger. Orchestrates evidence, not model patching or AISBench.
 
 Single-writer state machine:
-  init -> enqueue -> begin -> decide -> (accept | rollback-required)
+  init -> enqueue -> begin -> decide/abort -> (accept | rollback-required)
   rollback-required -> confirm-rollback -> next begin
 No CLI exit code is a correctness or performance receipt.
 """
@@ -16,6 +16,13 @@ from pathlib import Path
 from statistics import median
 import tempfile
 import uuid
+
+ABORT_REASONS = {
+    "NOT_INVOKED", "GRAPH_RECAPTURE_FAILED", "CORRECTNESS_FAILED",
+    "ENGINE_CRASHED", "OOM", "BENCHMARK_TIMEOUT", "INVALID_EVIDENCE",
+    "ADAPTER_FAILED", "INTERRUPTED",
+}
+
 
 def sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
@@ -137,13 +144,15 @@ def transition(directory, action, **kwargs):
                 state["active"] = task
                 item["acceptance_id"] = uuid.uuid4().hex
                 # External orchestrator alone applies the candidate to isolated service.
-            elif action == "decide":
+            elif action in ("decide", "abort"):
                 require(state["active"] is not None and state["rollback_required"] is None,
                         "no active candidate")
                 task = state["active"]
                 item = next(x for x in state["queue"] if x["task"] == task)
-                check_evidence(item["candidate"])
-                check_evidence(item["verification"])
+                # A damaged deployment manifest must not block the failure path.
+                if action == "decide":
+                    check_evidence(item["candidate"])
+                    check_evidence(item["verification"])
                 report_ref = immutable(kwargs["report"])
                 report = check_evidence(report_ref)
                 require(report.get("acceptance_id") == item["acceptance_id"],
@@ -153,21 +162,33 @@ def transition(directory, action, **kwargs):
                 require(report.get("baseline_sha256") == state["incumbent"]["sha256"] and
                         report.get("candidate_sha256") == item["candidate"]["sha256"],
                         "report must compare candidate with current incumbent")
-                require(report.get("deployed_candidate_sha256") == item["candidate"]["sha256"],
-                        "real isolated deployment digest not confirmed")
-                gain, noise, gain_ok = paired_gain(report)
-                guards_ok = pass_guards(report)
-                require(type(report.get("whole_model_correctness_passed")) is bool,
-                        "explicit whole-model correctness required")
-                accepted = gain_ok and guards_ok and report["whole_model_correctness_passed"]
-                decision = ("ACCEPT" if accepted else
-                            "RETAIN_LOCAL_ROLLBACK" if report.get("local_gain_verified") is True and
-                            report["whole_model_correctness_passed"] else "ROLLBACK")
+                if action == "abort":
+                    # Failure may precede deployment or the very first benchmark.
+                    require(report.get("task") == task, "abort task mismatch")
+                    require(report.get("reason") in ABORT_REASONS, "invalid abort reason")
+                    require(isinstance(report.get("evidence"), str) and report["evidence"].strip(),
+                            "failure evidence required")
+                    gain = noise = None
+                    accepted = False
+                    decision = "ABORT"
+                else:
+                    require(report.get("deployed_candidate_sha256") == item["candidate"]["sha256"],
+                            "real isolated deployment digest not confirmed")
+                    gain, noise, gain_ok = paired_gain(report)
+                    guards_ok = pass_guards(report)
+                    require(type(report.get("whole_model_correctness_passed")) is bool,
+                            "explicit whole-model correctness required")
+                    accepted = gain_ok and guards_ok and report["whole_model_correctness_passed"]
+                    decision = ("ACCEPT" if accepted else
+                                "RETAIN_LOCAL_ROLLBACK" if report.get("local_gain_verified") is True and
+                                report["whole_model_correctness_passed"] else "ROLLBACK")
                 entry = {"task": task, "acceptance_id": item["acceptance_id"],
                          "decision": decision, "incremental_gain": gain,
                          "baseline_noise": noise, "report": report_ref,
                          "parent": state["incumbent"]["sha256"],
                          "candidate": item["candidate"]["sha256"]}
+                if action == "abort":
+                    entry["reason"] = report["reason"]
                 state["history"].append(entry)
                 item["status"] = decision
                 state["active"] = None
@@ -215,8 +236,8 @@ def main():
     rv.add_argument("--candidate", help="optional rebuilt candidate manifest after rebasing")
     b = sub.add_parser("begin")
     b.add_argument("--task", required=True)
-    d = sub.add_parser("decide")
-    d.add_argument("--report", required=True)
+    for action in ("decide", "abort"):
+        sub.add_parser(action).add_argument("--report", required=True)
     r = sub.add_parser("confirm-rollback")
     r.add_argument("--receipt", required=True)
     sub.add_parser("status")

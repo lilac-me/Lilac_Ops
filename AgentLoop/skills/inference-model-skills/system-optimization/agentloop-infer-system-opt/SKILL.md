@@ -3,9 +3,9 @@ name: agentloop-infer-system-opt
 description: System-configuration exploration before operator optimization for vLLM-Ascend. Reuse installed CANNBot model-infer atomic skills without nesting its whole optimization workflow.
 ---
 
-# 推理系统配置探索（V2）
+# 推理系统配置探索（V3）
 
-本 Skill 由 [agentloop-infer-opt](../../agentloop-infer-opt/SKILL.md) 调用，不独立开启第二个整网优化循环。Codex 是唯一 orchestrator。只在用户授权的实验服务/worktree 执行，不改生产服务。
+本 Skill 由 [agentloop-infer-opt](../../../agentloop-infer-opt/SKILL.md) 调用，不独立开启第二个整网优化循环。Codex 是唯一 orchestrator。只在用户授权的实验服务/worktree 执行，不改生产服务。
 
 ## 一、先并行策略，后算子 Shape
 
@@ -13,7 +13,7 @@ description: System-configuration exploration before operator optimization for v
 2. **并行策略探索**：以当前配置为基线，由 CANNBot `model-infer-parallel-analysis`（存在且完成版本核实时）分析 TP/EP/DP/PP 的可行组合。必要时调用 `model-infer-parallel-impl`，在独立实验环境实际执行。首先排除资源/正确性不满足者，再用同 workload AISBench 选择目标配置；不靠纯理论通信量直接定优。
 3. **Graph / Multi-Stream**：在候选并行配置上检查 graph capture/replay、回退、调度空泡、HCCL 同步与计算通信重叠。按证据调用 `model-infer-graph-mode`、`model-infer-multi-stream`，必要时使用 `model-infer-perf-breakdown`。每次只改变一个可归因的实验因素；检查图命中和通信依赖正确性。
 4. **冻结算子工作形态**：保存所选 topology、TP/EP/DP、scheduler/graph/cache、prefill/decode/mixed 的真实 Shape 频次及 dtype/stride/layout、相关 rank、源码映射。不能根据 TP/EP 公式臆造实际 GMM/attention 输入。
-5. **交回主流程**：采集新配置 Profiling，生成 Top-K 算子任务，再调用原版 CANNBot 的 Triton / Ascend C 生成优化和 verify/benchmark。并行配置变化后，旧 shape 的算子结果只能作为历史证据，不可自动迁移收益。
+5. **交回主流程**：采集新配置 Profiling，按实际预算生成算子任务，再调用原版 CANNBot 的 Triton / Ascend C 生成优化和 verify/benchmark。并行配置变化后，旧 shape 的算子结果只能作为历史证据，不可自动迁移收益。
 
 ## 上游 atomic Skill 适配契约
 
@@ -34,3 +34,8 @@ description: System-configuration exploration before operator optimization for v
 - 已收敛或用户固定并行策略时可以跳过该阶段，不把全量网格搜索变成强制前置。
 - 多个系统候选可并发分析，但同卡性能对照需排队或使用真正隔离的设备。
 - 产物必须可回退；未经正确性及整网验证的方案不进入保留组合。
+
+
+## V3 专项 Worker
+
+按 [调度契约](../../../../docs/v3-adaptive-pool.md) 向主控提供域、独立目标、request 路径、真实优先级依据和执行形态影响。多流、通信、Graph、Host、调度、显存和投机推理可以并行分析。对并行拓扑及会改变图、缓存布局或实际 Shape 的候选声明 changes_execution_shape。由统一调度器独占整组设备验证系统变更，接受后按影响刷新调度与设备证据。禁止多个 Worker 直接修改同一服务。
