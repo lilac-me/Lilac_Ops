@@ -156,7 +156,7 @@ q_rot = torch_npu.npu_rotary_mul(q, cos, sin)
 
 ## 优化器
 
-**首选：`fused=True`**：走的就是 torch_npu 接管的融合 AdamW 内核，与 MindSpeed 的 `AdamW` 底层是同一套算子，一个参数就能开，不用引入 MindSpeed 依赖：
+**首选：`fused=True`**：使用 torch_npu 提供的融合 AdamW 内核。
 
 ```python
 optimizer = torch.optim.AdamW(params, lr=..., betas=..., weight_decay=..., fused=True)
@@ -169,7 +169,6 @@ optimizer = torch.optim.AdamW(params, lr=..., betas=..., weight_decay=..., fused
 | 写法 | 出处 | 说明 |
 | --- | --- | --- |
 | `torch.optim.AdamW(..., fused=True)` | StarVLA | 推荐，成本最低 |
-| MindSpeed：`torch.optim.AdamW = mindspeed...AdamW` | Pi-0、OpenDWM | 底层算子与 fused=True 一致，多一层依赖 |
 | `torch_npu.optim.NpuFusedAdamW` | 官方文档、LMDrive | 等价可用 |
 | 自建 `torch._fused_adamw_` 包装 | GR00T-N1.5、cosmos-rl | HF Trainer 场景下接入用 |
 | 仅 `foreach=True` | NWM | 非融合，只是批量化，收益小于 fused |

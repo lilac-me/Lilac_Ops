@@ -7,7 +7,7 @@
 Phase 3 通过以下名称调用公共 skill：
 
 ```text
-/mindspeed-agent:vllm-ascend-aisbench-accuracy
+/inference-model-optimize:vllm-ascend-aisbench-accuracy
 ```
 
 不要指定或要求读取该公共 skill 的 `SKILL.md` 文件路径，也不要直接调用其内部 Python 脚本。完整读取本 skill 的 [Math500 调用资料](math500-invocation.md) 中“Math500 验收证据”prompt，替换占位符后发起 skill 调用。

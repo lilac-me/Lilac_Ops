@@ -1,24 +1,24 @@
 # VeOmni Agent Plugin
 
-VeOmni 模型迁移插件（对应 [RFC #15](https://gitcode.com/Ascend/MindSpeed-Agent/issues/15)）提供昇腾 NPU 上从代码适配到训练、精度和性能验证的完整闭环。
+VeOmni 模型迁移插件提供昇腾 NPU 上从代码适配到训练、精度和性能验证的完整闭环。
 
 ## 安装
 
-在 MindSpeed-Agent 仓库根目录执行安装脚本；脚本会注册本仓库为 marketplace 并安装 `veomni-agent`：
+在 `Lilac_Ops/AgentLoop` 目录执行安装脚本；脚本会注册本仓库为 marketplace 并安装 `veomni-agent`：
 
 ```bash
 # Claude Code
-bash install.sh claude-code
+bash install.sh claude-code veomni-agent
 
 # Codex
-bash install.sh codex
+bash install.sh codex veomni-agent
 ```
 
 Windows CMD 使用：
 
 ```cmd
-install.bat claude-code
-install.bat codex
+install.bat claude-code veomni-agent
+install.bat codex veomni-agent
 ```
 
 安装后可在 Claude Code 或 Codex 中直接描述模型、VeOmni 工作副本、目标 NPU 环境，以及是否授权安装依赖、下载模型和启动单卡/多卡训练。

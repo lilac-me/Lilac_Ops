@@ -58,7 +58,7 @@ targets-repo:
 
 ## 使用方式
 
-- 直接调用：`/mindspeed-agent:ascend-msprof-analyze-cli`
+- 直接调用：`/inference-model-optimize:ascend-msprof-analyze-cli`
 - 描述分析需求（如"分析 profiling 数据""看下慢卡""帮我诊断瓶颈"），由 Claude 自动匹配调用
 
 > Windows 下用 **PowerShell** + `py -3`，不要用 Git Bash（MSYS 会转换远程路径，破坏 SSH 命令）。

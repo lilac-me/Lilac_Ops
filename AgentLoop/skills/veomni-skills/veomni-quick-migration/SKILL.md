@@ -15,7 +15,6 @@ tags:
   - coverage
   - dataset
   - dataloader
-author: mindspeed-agent
 license: MIT
 compatibility: "VeOmni >= 0.1"
 ---

@@ -1,5 +1,5 @@
 {
-  "model_root": "/path/to/MindSpeed-model",
+  "model_root": "/path/to/training-project",
   "profile_command": ["bash", "scripts/profile_for_agentloop.sh"],
   "benchmark_command": [
     "python3", "{agentloop_root}/plugins/ops/engine/training_benchmark.py",

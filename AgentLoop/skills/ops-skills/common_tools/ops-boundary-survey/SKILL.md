@@ -16,7 +16,6 @@ tags:
   - operator-validation
   - test-generation
   - ascend
-author: mindspeed-agent
 compatibility: CANN >= 9.1.0
 targets-repo:
   - triton-ascend

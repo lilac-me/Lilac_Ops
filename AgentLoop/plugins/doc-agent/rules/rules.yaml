@@ -257,7 +257,7 @@ rules:
     severity: minor
     weight: 2
     primary: true
-    judge: 无错别字/简繁混用；术语大小写规范（NPU/CANN/MindSpeed）
+    judge: 无错别字/简繁混用；术语大小写规范（NPU/CANN/vLLM）
     evidence: 命中词与位置
 
   # ---- accessibility（权重 15%，最低 70）----

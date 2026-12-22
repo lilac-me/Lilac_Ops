@@ -1,17 +1,17 @@
 # 贡献指南
 
-欢迎向 MindSpeed-Agent 贡献 skill！本文档将指导你完成从创建到合入的全流程。
+欢迎向 AgentLoop 贡献 skill！本文档将指导你完成从创建到合入的全流程。
 
 ## 快速开始
 
-1. **Fork 本仓库** 到你的 GitCode 账号
+1. **Fork 本仓库** 到你的 GitHub 账号
 2. **安装 [Claude Code](https://code.claude.com/docs/en/setup)**
 3. **克隆你的 fork** 到本地
 4. **本地安装插件**：
 
    ```bash
-   claude plugin marketplace add ./MindSpeed-Agent
-   claude plugin install mindspeed-agent@MindSpeed-Agent
+   claude plugin marketplace add ./AgentLoop
+   claude plugin install agentloop@agentloop
    ```
 
 5. **验证安装**：运行 `claude plugin list` 确认插件已安装，并在 Claude Code 中发起一个实际任务验证可用。
@@ -55,7 +55,7 @@ version: 1.0.0
 domain: llm-model           # 所属领域
 function: optimization      # 功能类别
 tags:
-  - mindspeed
+  - npu
   - ascend
 author: your-github-username
 ---
@@ -92,7 +92,7 @@ author: your-github-username
 
 1. 确保插件已本地安装
 2. 在 Claude Code 中触发新 skill：
-   - 显式调用：`/mindspeed-agent:<skill-name>`
+   - 显式调用：`/<plugin-name>:<skill-name>`
    - 或构造一个匹配该 skill 描述的对话场景，看 Claude 是否自动匹配
 3. 至少跑通一次完整的 skill 流程，确认输出符合预期
 
@@ -185,15 +185,15 @@ npm run lint:md:fix  # 自动修复可安全自动修的问题（空行/尾随�
 1. **触发场景明确**：description 清晰描述了用户会说/做什么来触发此 skill
 2. **指令具体可操作**：步骤精确，命令可直接执行
 3. **包含原理说明**：解释 why，帮助 Claude 理解上下文
-4. **术语准确**：正确使用 MindSpeed/Ascend/CANN 生态的专有名词
+4. **术语准确**：正确使用 Ascend/CANN 生态的专有名词
 5. **可测试**：贡献者至少手动跑过一次完整流程
 6. **上下文高效**：内容精简，不占用不必要的 token
 
 ### 编写技巧
 
 - **description 写得越具体越好**。对比：
-  - ❌ `"This skill should be used when the user asks about MindSpeed."`
-  - ✅ `"This skill should be used when the user asks to set up a CANN development environment, check CANN installation, or configure MindSpeed dependencies."`
+  - ❌ `"This skill should be used when the user asks about Ascend."`
+  - ✅ `"This skill should be used when the user asks to set up a CANN development environment, check CANN installation, or configure torch_npu dependencies."`
 - **给 Claude 决策依据**：不只说"执行 X"，而是说"当条件 A 满足时执行 X，否则执行 Y"
 - **考虑边界情况**：常见错误如何处理？权限不足怎么办？
 

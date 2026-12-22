@@ -14,7 +14,6 @@ tags:
   - patchgen
   - model-adaptation
   - trainer
-author: mindspeed-agent
 license: MIT
 compatibility: "VeOmni >= 0.1"
 ---

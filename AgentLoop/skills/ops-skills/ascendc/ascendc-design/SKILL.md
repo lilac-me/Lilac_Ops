@@ -17,7 +17,6 @@ tags:
   - tiling
   - planning
   - npu
-author: mindspeed-agent
 ---
 
 # Ascend C 算子需求分析与详细设计

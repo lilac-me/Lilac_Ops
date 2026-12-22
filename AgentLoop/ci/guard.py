@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# MindSpeed-Agent CI Guard
+# AgentLoop CI Guard
 # ========================
 # 看护仓库中 plugins / skills 的安装有效性：
 #   L1 静态结构（命名、frontmatter、引用、plugin.json、agent）
@@ -45,7 +45,7 @@ def print_report(repo: Path, results: list) -> None:
     blocks = [r for r in results if r.level == BLOCK]
     warns = [r for r in results if r.level == WARN]
 
-    print(f"=== MindSpeed-Agent CI Guard: {repo} ===")
+    print(f"=== AgentLoop CI Guard: {repo} ===")
     print(f"skill 总数: {len(discover_skills(repo))} | 插件目录: {len(discover_plugins(repo))}")
     print(f"结果: {len(blocks)} 阻塞 / {len(warns)} 警告\n")
 
@@ -82,7 +82,7 @@ def write_json_report(repo: Path, results: list, out: Path) -> None:
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="MindSpeed-Agent CI Guard — plugins/skills 安装有效性看护")
+    ap = argparse.ArgumentParser(description="AgentLoop CI Guard — plugins/skills 安装有效性看护")
     ap.add_argument("--repo", default=".", help="仓库根路径（默认当前目录）")
     ap.add_argument("--json", default=None, help="JSON 报告输出路径（供 CI artifact）")
     args = ap.parse_args(argv)

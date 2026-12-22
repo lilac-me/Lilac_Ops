@@ -4,11 +4,21 @@
   "version": "0.6.0",
   "description": "推理模型部署优化 Agent 插件 — 状态机驱动 orchestrator → architect → developer → tester → reviewer 四阶段严格流水线，门禁校验 + 迭代闭环，覆盖 vLLM 推理引擎在昇腾 NPU 上的部署→寻优→分析全流程。跨平台支持 Claude Code / Codex。",
   "author": {
-    "name": "mindspeed-agent"
+    "name": "lilac-me"
   },
   "skills": [
-    "./skills/model-analysis",
-    "./skills/deployment",
-    "./skills/performance-optimization"
+    "./skills/environment-install",
+    "./skills/model-rl-case-guard",
+    "./skills/vllm-ascend-serving",
+    "./skills/vllm-memory-calculator",
+    "./skills/vllm-ascend-benchmark",
+    "./skills/vllm-ascend-autotune-zh",
+    "./skills/ascend-profiling-collection",
+    "./skills/ascend-msprof-analyze-cli",
+    "./skills/ascend-perf-tuning",
+    "./skills/cann-package-split-diagnose",
+    "./skills/vllm-ascend-aisbench-accuracy",
+    "./skills/version-bisect",
+    "./skills/dump-debug"
   ]
 }

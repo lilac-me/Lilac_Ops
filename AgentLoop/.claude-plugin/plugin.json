@@ -1,10 +1,10 @@
 {
-  "name": "mindspeed-agent",
-  "displayName": "MindSpeed Agent",
+  "name": "agentloop",
+  "displayName": "AgentLoop",
   "version": "0.1.0",
-  "description": "核心插件（core）：ecosystem-routing 意图路由 + catalog 知识图谱底座。领域技能按需随 mindspeed-llm / inference-model-optimize / ops / doc-agent 插件安装（见 docs/install-on-demand-design.md）。",
+  "description": "AgentLoop 核心插件。根据 catalog 中的仓库和任务映射，按需引导安装对应领域插件。",
   "author": {
-    "name": "mindspeed-agent"
+    "name": "lilac-me"
   },
   "skills": [
     "./skills/common"

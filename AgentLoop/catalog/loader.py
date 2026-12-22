@@ -146,7 +146,7 @@ class Catalog:
           无 repo-affined 候选时，兜底取无 repo_affinity 的插件（repo 无关
           插件，如 doc-agent 面向任意仓）。
         - 命中多个候选且存在 on-demand 时，优先 on-demand（core
-          mindspeed-agent 是全仓路由底座，声明了对所有仓的亲缘，会吞掉领域
+          agentloop 是全仓路由底座，声明了对所有仓的亲缘，会吞掉领域
           插件；如 vllm-ascend+perf-optimize → inference-model-optimize）。
         """
         repos = set(self.resolve_repos(utterance))

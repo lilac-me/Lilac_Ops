@@ -218,7 +218,7 @@ profiling 表现：空闲占比高、kernel 间隙大、AICore 利用率低但 s
 
 ## 8. 优化器
 
-- `torch.optim.AdamW(..., fused=True)` 首选（一行即开，与 MindSpeed 底层同一套算子，不用引依赖）；梯度裁剪 `optimizer.clip_grad_norm_fused_()` 替代 `clip_grad_norm`。写法/等价项/边界见 `../ref-ops.md` 优化器节。
+- `torch.optim.AdamW(..., fused=True)` 首选；梯度裁剪 `optimizer.clip_grad_norm_fused_()` 替代 `clip_grad_norm`。写法/等价项/边界见 `../ref-ops.md` 优化器节。
 - 注意：非万能（个别模型实测回退），按模型 A/B 后保留；`master_weights=True` 去掉（`capturable=True` 可留，均以实测为准）；仓里 `fused=False if is_torch_npu_available()` 的规避写法不要照搬（个别中间版本问题已修）；自建 fused（HF Trainer 场景）step 张量要在 device 上。换实现改变累加顺序，必须精度对齐。
 
 ## 9. 优化项记录与收益口径

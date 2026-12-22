@@ -1,6 +1,6 @@
-# catalog/ — MindSpeed 生态「仓库 ↔ 插件」知识图谱
+# catalog/ — 昇腾生态「仓库 ↔ 插件」知识图谱
 
-本目录是 MindSpeed-Agent 与 MindSpeed 社区代码仓关系的**单一真相源**，驱动
+本目录是 AgentLoop 与昇腾社区代码仓关系的**单一真相源**，驱动
 根插件 `ecosystem-routing` skill（见
 `skills/common/common/ecosystem-routing/SKILL.md`）做新手意图路由。
 
@@ -39,7 +39,7 @@ python ci/guard.py
 
 ```yaml
 targets-repo:   # 可选；值须能解析到 repos.yaml 的 id 或 aliases
-  - mindspeed-llm
+  - vllm-ascend
 ```
 
 1. 重跑 generator + lint，直至无阻塞。

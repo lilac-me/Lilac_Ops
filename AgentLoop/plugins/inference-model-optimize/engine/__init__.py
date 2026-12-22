@@ -1,4 +1,4 @@
-# MindSpeed-Agent Cross-Platform Workflow Engine
+# AgentLoop Cross-Platform Workflow Engine
 # ===============================================
 # Platform-agnostic workflow engine supporting Claude Code and Codex.
 #

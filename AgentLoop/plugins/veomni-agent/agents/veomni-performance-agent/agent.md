@@ -10,7 +10,6 @@ skills:
   - veomni-mfu-calculation
   - veomni-performance-tuning
 user-invocable: true
-author: mindspeed-agent
 ---
 
 # VeOmni Performance Agent（性能优化）

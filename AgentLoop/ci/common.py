@@ -37,9 +37,7 @@ KNOWN_DOMAINS = {
     "ecosystem-code-repository-npu-migration": {"deployment", "model-analysis", "model-adaptation", "common"},
 }
 # 历史遗留目录名（分类体系漂移，仅提示、不阻塞）
-KNOWN_DRIFT_DIRS = {"llm-skills", "common_tools", "supporting-skills", "model_migration",
-                    "bridge_model_migration", "fsdp2-auto-optimization", "fsdp2-model-adaptation",
-                    "npu-migration-skills", "veomni-skills", "rl-model-skills"}
+KNOWN_DRIFT_DIRS = {"common_tools", "npu-migration-skills", "veomni-skills", "rl-model-skills"}
 
 
 @dataclass
@@ -151,4 +149,4 @@ def find_skill_by_basename(repo: Path, basename: str) -> list:
     skills_root = repo / "skills"
     if not skills_root.is_dir():
         return []
-    return sorted(d for d in skills_root.rglob(basename) if d.is_dir())
+    return sorted(d for d in skills_root.rglob(basename) if (d / "SKILL.md").is_file())

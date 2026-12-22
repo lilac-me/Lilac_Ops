@@ -1,7 +1,6 @@
 """Minimal state machine engine for ops pipeline.
 
 Enforces iteration caps strictly — optimize stage stops at cap or convergence.
-API-compatible with MindSpeed-Agent engine/state_machine.py.
 
 Usage:
     python -m plugins.ops.engine.state_machine next \

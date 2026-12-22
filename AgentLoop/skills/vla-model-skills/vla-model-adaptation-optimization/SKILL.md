@@ -20,7 +20,6 @@ tags:
   - vla
   - world-model
   - migration
-author: mindspeed-agent
 license: MIT
 compatibility: "torch 2.7.1 + torch_npu 2.7.1.postX（CANN 8.x–9.x）；transformers >= 4.51"
 metadata:

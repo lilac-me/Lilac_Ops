@@ -6,7 +6,7 @@ TileLang 在昇腾上有两条后端路线，安装方式完全不同，落地�
 
 TileLang 各依赖存在**版本耦合冲突**，安装时须按本节约束处理，否则会破坏同环境内的 triton-ascend / scipy。
 
-### Ascend 950（tilelang 主仓）—— 已在 mindspeed-llm 容器实测
+### Ascend 950（tilelang 主仓）
 
 | 依赖 | 约束 | 说明 |
 | ------ | ------ | ------ |
@@ -89,7 +89,7 @@ pip install pybind11 torch_npu
 
 Ascend 950 在 tilelang 主仓原生支持（`USE_ASCEND=ON`），原生代码生成 + 自动调度同步 + SIMD/SIMT 向量编程。
 
-### pip 安装（推荐，已在 mindspeed-llm 容器实测）
+### pip 安装（推荐）
 
 ```bash
 source <CANN>/ascend-toolkit/set_env.sh     # 如 /home/pkg/b080/ascend-toolkit/set_env.sh

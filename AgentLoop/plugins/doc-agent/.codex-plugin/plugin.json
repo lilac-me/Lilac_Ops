@@ -1,7 +1,7 @@
 {
   "name": "doc-agent",
   "version": "0.2.0",
-  "description": "Deterministic documentation generation and four-dimensional quality review workflows for MindSpeed repositories.",
+  "description": "Deterministic documentation generation and four-dimensional quality review workflows for Ascend projects.",
   "author": {
     "name": "fighting_zhen"
   },
@@ -10,7 +10,7 @@
     "documentation",
     "review",
     "lint",
-    "mindspeed",
+    "agentloop",
     "ascend"
   ],
   "skills": "./skills/",

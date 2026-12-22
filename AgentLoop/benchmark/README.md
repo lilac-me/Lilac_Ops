@@ -1,4 +1,4 @@
-# MindSpeed-Agent 能力 Benchmark
+# AgentLoop 能力 Benchmark
 
 > 目标：给这个代码仓里每个 Agent 建立**能力基线**，让「不同模型 × 不同 harness」在**同一张表**上可比，并精确回答「同样都完成的时候，哪个完成得更好」。
 

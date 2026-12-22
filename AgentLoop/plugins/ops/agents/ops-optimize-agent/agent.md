@@ -17,7 +17,6 @@ skills:
   - ops-profiling
   - ops-test-gen
 user-invocable: true
-author: mindspeed-agent
 ---
 
 # 算子迭代优化 Agent（ops-optimize-agent）

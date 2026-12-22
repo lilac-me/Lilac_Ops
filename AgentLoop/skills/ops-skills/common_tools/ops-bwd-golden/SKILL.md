@@ -20,8 +20,7 @@ tags:
   - torch
   - autograd
   - reference
-author: mindspeed-agent
-compatibility: MindSpeed >= 0.1.0, CANN >= 9.1.0, Triton >= 3.2.2
+compatibility: CANN >= 9.1.0, Triton >= 3.2.2
 targets-repo:
   - triton-ascend
 ---

@@ -35,15 +35,4 @@ jobs:
       - name: Run guard self-tests
         run: |
           cd repo_workspace
-          python3 -m pytest ci/test_guard.py -q
-
-      - name: Check Issue plugin package
-        run: |
-          cd repo_workspace
-          python3 -m unittest discover -s plugins/mindspeed-scan-issue-agent/tests -p test_packaging.py -v
-
-      - name: Test Issue workspace and delivery claims
-        run: |
-          cd repo_workspace
-          python3 -m unittest discover -s plugins/mindspeed-scan-issue-agent/tests -p test_workspace.py -v
-          python3 -m unittest discover -s plugins/mindspeed-scan-issue-agent/tests -p test_delivery_claim.py -v
+          python3 -m pytest ci/test_guard.py ci/test_guard_catalog.py ci/test_plugin_install.py -q

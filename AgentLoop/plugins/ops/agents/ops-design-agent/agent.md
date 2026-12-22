@@ -14,7 +14,6 @@ skills:
   - ascendc-vector-dev
   - tilelang-design
 user-invocable: true
-author: mindspeed-agent
 ---
 
 # 算子设计详设 Agent（ops-design-agent）

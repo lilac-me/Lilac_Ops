@@ -2,10 +2,10 @@
 
 ## Math500 验收证据
 
-先判断当前进程是否与目标评测进程处于同一服务器、容器或 Conda 运行空间，并能直接访问模型、目标 NPU 和证据目录：满足时设置 `<TARGET_MODE>=LOCAL`，否则设置为 `REMOTE`。替换所有 `<...>` 占位符后，将下面整段内容作为 `/mindspeed-agent:vllm-ascend-aisbench-accuracy` 的调用 prompt。不要传入该 skill 的本地文件路径，也不要要求调用方直接执行其内部脚本。
+先判断当前进程是否与目标评测进程处于同一服务器、容器或 Conda 运行空间，并能直接访问模型、目标 NPU 和证据目录：满足时设置 `<TARGET_MODE>=LOCAL`，否则设置为 `REMOTE`。替换所有 `<...>` 占位符后，将下面整段内容作为 `/inference-model-optimize:vllm-ascend-aisbench-accuracy` 的调用 prompt。不要传入该 skill 的本地文件路径，也不要要求调用方直接执行其内部脚本。
 
 ```text
-/mindspeed-agent:vllm-ascend-aisbench-accuracy
+/inference-model-optimize:vllm-ascend-aisbench-accuracy
 请在 batch invariance Phase 1/2 通过后完成 Phase 3 全量 Math500 数据集评测；A2/A3 和 A5 均要求环境准入、对应芯片白名单分析和 Phase 2 通过：
 1. target-mode=<LOCAL|REMOTE>，本次运行记录目录=<RUN_RECORD_DIR>，CANN 路径=<CANN_DIR>；所有 Phase 3 证据归档到 `<RUN_RECORD_DIR>/phase3/`。使用模型 <MODEL_PATH>、TP=<TP>、设备 <ASCEND_RT_VISIBLE_DEVICES>。当前正式支持范围仅为 TP。
    LOCAL：当前环境就是目标服务器、容器或 Conda 运行空间；只设置 mode=local，不传 host、container、conda-env、user、password、key-file 等连接参数。local 仅支持单机评测。AISBench 使用公共 skill 写入的 `host_ip=127.0.0.1` 访问本地 vLLM 服务，不依赖 `localhost` 的 IPv4/IPv6 解析，也不要通过 serve_args 增加 `--host ::` 改变监听地址。

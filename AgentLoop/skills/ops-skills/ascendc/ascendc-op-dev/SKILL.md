@@ -19,7 +19,6 @@ tags:
   - optimization
   - debugging
   - cann
-author: mindspeed-agent
 ---
 
 # Ascend C 算子开发与性能优化

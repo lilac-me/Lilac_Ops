@@ -275,7 +275,3 @@ Required-by:
 #### 6.3.1 安装TorchNPU
 
 请参见[Ascend for PyTorch](https://gitcode.com/Ascend/pytorch)。
-
-#### 6.3.2 安装MindSpeed LLM
-
-请参见[MindSpeed LLM](https://gitcode.com/Ascend/MindSpeed-LLM)。

@@ -1,6 +1,6 @@
 # RL Case Guard 测试前全量用例说明
 
-本模板只用于 `model-rl-case-guard` 的模型开箱验证，不是整个 MindSpeed-Agent 仓库的测试列表，也不把脚本自身的离线回归测试作为模型测试项。首次回复展示以下上下文、前置说明和**完整表格**；随后依据本轮已确认信息填写实际安排，不能删掉未执行项。各项的参数和详细操作仍以 [feature-matrix.md](feature-matrix.md)、[multi-node-weight-update.md](multi-node-weight-update.md) 和 [performance-and-evaluation.md](performance-and-evaluation.md) 为准。
+本模板只用于 `model-rl-case-guard` 的模型开箱验证，不是整个 AgentLoop 仓库的测试列表，也不把脚本自身的离线回归测试作为模型测试项。首次回复展示以下上下文、前置说明和**完整表格**；随后依据本轮已确认信息填写实际安排，不能删掉未执行项。各项的参数和详细操作仍以 [feature-matrix.md](feature-matrix.md)、[multi-node-weight-update.md](multi-node-weight-update.md) 和 [performance-and-evaluation.md](performance-and-evaluation.md) 为准。
 
 ## 打屏上下文
 

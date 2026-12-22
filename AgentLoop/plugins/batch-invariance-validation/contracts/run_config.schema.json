@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://mindspeed-agent.local/batch-invariance-validation/run_config.schema.json",
+  "$id": "https://agentloop.local/batch-invariance-validation/run_config.schema.json",
   "title": "Batch Invariance Run Configuration",
   "type": "object",
   "additionalProperties": false,

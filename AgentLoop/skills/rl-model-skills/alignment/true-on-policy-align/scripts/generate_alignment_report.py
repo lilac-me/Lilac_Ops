@@ -176,7 +176,6 @@ ARTIFACT_LABELS = {
 }
 PROVENANCE_LABELS = {
     "vllm_ascend_revision": "vLLM-Ascend 版本",
-    "mindspeed_revision": "MindSpeed 版本",
     "megatron_revision_from_probe_metadata": "Megatron 版本（来自探针元数据）",
     "model_digest": "模型摘要",
     "sample_digest": "样本摘要",

@@ -4,7 +4,7 @@
 
 ## 1. 定位与三层架构
 
-`ecosystem-code-repository-npu-migration` 是 MindSpeed-Agent 仓库中支持 **Claude Code 与 Codex 双平台** 的子插件，提供仓库级 GPU/PyTorch → 昇腾 NPU 迁移能力。它以提示词为先：不包含 JavaScript workflow、Python 阶段控制器、执行队列或自动重试状态机，与 `inference-model-optimize`（YAML + JS 状态机驱动）是两种不同的编排范式。
+`ecosystem-code-repository-npu-migration` 是 AgentLoop 仓库中支持 **Claude Code 与 Codex 双平台** 的子插件，提供仓库级 GPU/PyTorch → 昇腾 NPU 迁移能力。它以提示词为先：不包含 JavaScript workflow、Python 阶段控制器、执行队列或自动重试状态机，与 `inference-model-optimize`（YAML + JS 状态机驱动）是两种不同的编排范式。
 
 按仓库三层架构的对应关系：
 
@@ -56,7 +56,7 @@ plugins/ecosystem-code-repository-npu-migration/
 
 1. `install.sh`（Unix，`ln -s`）/ `install.bat`（Windows，`mklink /J` junction）
 2. `plugins/ecosystem-code-repository-npu-migration/scripts/plugin_bundle.py` 的 `ensure_skill_links()`——校验器与测试自动调用的幂等兜底
-3. `plugin_bundle.SKILL_FUNCTION` 常量是 Python 侧链接表的单一来源；install.sh / install.bat 各持有一份镜像列表
+3. `plugin_bundle.SKILL_FUNCTION` 常量是 Python 侧链接表的单一来源；安装脚本通过 `tools/install-unit.py` 读取 `catalog/plugins.yaml`
 
 Windows 安装时，`install.bat` 先把 junction 物化成真实目录拷贝（stage），`codex plugin add` 完成后再恢复 junction（restore）——因为 Codex 缓存复制不跟随 junction。doc-agent 已有同构实现。
 
@@ -140,17 +140,17 @@ name → function 映射（即 `plugin_bundle.SKILL_FUNCTION`）：
 
 ```bash
 # 方式一：一键脚本（同时创建软链接/junction 并安装）
-bash install.sh claude-code    # Unix，Claude Code
-install.bat claude-code        # Windows，Claude Code
-bash install.sh codex          # Unix，Codex
-install.bat codex              # Windows，Codex
+bash install.sh claude-code ecosystem-code-repository-npu-migration    # Unix，Claude Code
+install.bat claude-code ecosystem-code-repository-npu-migration        # Windows，Claude Code
+bash install.sh codex ecosystem-code-repository-npu-migration          # Unix，Codex
+install.bat codex ecosystem-code-repository-npu-migration              # Windows，Codex
 
 # 方式二：手动
 claude plugin marketplace add .
-claude plugin install ecosystem-code-repository-npu-migration@MindSpeed-Agent
+claude plugin install ecosystem-code-repository-npu-migration@agentloop
 
 codex plugin marketplace add .
-codex plugin add ecosystem-code-repository-npu-migration@MindSpeed-Agent
+codex plugin add ecosystem-code-repository-npu-migration@agentloop
 ```
 
 ### 版本与 bundle lock
@@ -178,8 +178,8 @@ python -m pytest plugins/ecosystem-code-repository-npu-migration/tests
 1. 正本放入 `skills/ecosystem-code-repository-npu-migration/<function>/<skill-name>/`，frontmatter 用富格式（模板见 `docs/skill-template/SKILL.md`）
 2. `plugins/ecosystem-code-repository-npu-migration/scripts/plugin_bundle.py`：`EXPECTED_SKILLS` + `SKILL_FUNCTION` 映射
 3. `plugins/ecosystem-code-repository-npu-migration/.claude-plugin/plugin.json`：Claude 清单 skills 数组追加 `"./skills/<skill-name>"`
-4. `install.sh`：preflight 目录清单、幂等清理清单、`ln -s` 块
-5. `install.bat`：preflight 块、junction 清理循环、`mklink /J` 块、`:stage_npu_skills_for_install` / `:restore_npu_skill_junctions`
+4. `catalog/plugins.yaml` 中的技能清单和 `install.skills_root`
+5. `install.bat`：junction 清理循环、`mklink /J` 块、`:stage_npu_skills_for_install` / `:restore_npu_skill_junctions`
 6. `set_plugin_version.py <新版本>` 重生成 bundle.lock；插件 README 版本表述同步
 7. 跑第 7 节全部校验命令
 

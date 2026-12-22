@@ -33,7 +33,7 @@ targets-repo:
 
 ## 使用方式
 
-- 直接调用：`/mindspeed-agent:vllm-ascend-serving`
+- 直接调用：`/inference-model-optimize:vllm-ascend-serving`
 - 描述服务管理需求，由 Claude 自动匹配调用
 
 ## 操作步骤
@@ -396,7 +396,7 @@ python3 skills/inference-model-skills/deployment/vllm-ascend-serving/scripts/ser
   供 benchmark 选高并发档位、排查并发上界使用。详细方法见 `vllm-ascend-benchmark`
   的 `references/max-concurrency-tuning.md`。
 
-- **Windows 密码认证 askpass 失败**（`_common.py: _ssh_askpass_script`）：工作区路径含非 ASCII 字符（如 `昇腾`）时，OpenSSH 的 askpass 经 `CreateProcessW` 无法执行裸 `.py` 且会乱码非 ASCII 路径。修复：Windows 下改写 `mindspeed-askpass.cmd`（`@echo off` + `echo %_WORKSPACE_SSH_PASSWORD%`）到 ASCII 系统临时目录；新增 `_atomic_write_text`（mkstemp + os.replace）保证并发安全。
+- **Windows 密码认证 askpass 失败**（`_common.py: _ssh_askpass_script`）：工作区路径含非 ASCII 字符（如 `昇腾`）时，OpenSSH 的 askpass 经 `CreateProcessW` 无法执行裸 `.py` 且会乱码非 ASCII 路径。修复：Windows 下改写 `agentloop-askpass.cmd`（`@echo off` + `echo %_WORKSPACE_SSH_PASSWORD%`）到 ASCII 系统临时目录；新增 `_atomic_write_text`（mkstemp + os.replace）保证并发安全。
 - **`npu-smi` 单物理卡多 die 误判**（`_common.py: _parse_npu_smi`）：报头正则原为 `\|\s*(\d+)\s+\d*\w+\d+\w*\s+\|`，会把单卡 chip 行（如 `| 0 14 | 0000:...|`）误判为多设备。修复：第 2 字段必须为含字母的模型名（如 `Ascend910`），`^[A-Za-z][\w.-]*$`，正确识别 head=devices[7]、worker=[0]。
 - **probe 时 `npu-smi` 报 `libc_sec.so` 错误**：`npu-smi` 依赖 CANN 运行时库。修复：`probe_npus` 前置 source `ascend-toolkit/set_env.sh` 与 `nnal/atb/set_env.sh`；direct 模式下额外用 `ls /dev/davinci*` 统计 vLLM 可见逻辑设备数（返回 dict 新增 `vllm_devices`/`vllm_device_count`）。
 - **多机设备选择错用物理卡 id**（`serve_start.py: _run_multi_node`）：旧逻辑把 `npu-smi` 物理卡 id（如 `7`）注入 `ASCEND_RT_VISIBLE_DEVICES`，但 vLLM 期待 die 逻辑 id，且单卡含 2 die 时 `--tp 2` 会因“设备数不足”失败。修复：新增 **die-aware** 分支——每节点 `vllm_device_count >= tp` 时，`dp_local = min(vllm//tp)`、`dp_size = dp_local×nnodes`、`auto_visible_devices=True`（不注入设备环境变量，vLLM 自动枚举）。已验证 fingerprint `vllm-0.23.0-tp2-dp2-ep`。

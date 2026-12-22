@@ -1,10 +1,12 @@
 {
-  "name": "mindspeed-agent",
+  "name": "agentloop",
   "version": "0.1.0",
-  "description": "DSH (DeepSeek Harness) adaptation manifest for MindSpeed-Agent. DSH discovers skills from <projectRoot>/.dsh/skills/<name>/SKILL.md (single level only). The install scripts' dsh branch flattens every skills/**/SKILL.md into that projection, so skills is a folder reference and new skills register automatically without a per-skill manifest entry.",
+  "description": "Install AgentLoop skills in the project-local .dsh/skills directory using tools/install-unit.py.",
   "author": {
-    "name": "mindspeed-agent"
+    "name": "lilac-me"
   },
   "license": "MIT",
-  "skills": ["./skills"]
+  "skills": [
+    "./skills/common"
+  ]
 }

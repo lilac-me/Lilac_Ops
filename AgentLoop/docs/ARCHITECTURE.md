@@ -2,7 +2,7 @@
 
 ## 概述
 
-MindSpeed-Agent 是面向 MindSpeed / Ascend NPU 平台的 Claude Code 与 Codex 插件集合，遵循 **Plugin → Agent → Skill** 三层架构。本文档以 `inference-model-optimize` 插件为核心，详细描述推理模型优化流水线的完整架构，并补充双平台 `ecosystem-code-repository-npu-migration` 子插件的接入边界。
+AgentLoop 是面向 昇腾 NPU 平台的 Claude Code 与 Codex 插件集合，遵循 **Plugin → Agent → Skill** 三层架构。本文档以 `inference-model-optimize` 插件为核心，详细描述推理模型优化流水线的完整架构，并补充双平台 `ecosystem-code-repository-npu-migration` 子插件的接入边界。
 
 ---
 
@@ -41,14 +41,11 @@ MindSpeed-Agent 是面向 MindSpeed / Ascend NPU 平台的 Claude Code 与 Codex
 
 `plugins/ecosystem-code-repository-npu-migration/` 是双平台独立插件包，同时持有 `.claude-plugin/plugin.json`（skills 显式数组）与 `.codex-plugin/plugin.json` 两份清单，版本由 `set_plugin_version.py` 统一同步。8 个 skill 的正本位于仓库根 `skills/ecosystem-code-repository-npu-migration/`（按 model-adaptation / model-analysis / deployment / common 分组），`plugins/ecosystem-code-repository-npu-migration/skills/` 下是由 install 脚本生成的同名软链接/junction 视图——该扁平视图维持两份清单的 skill 布局、`EXPECTED_SKILLS` 校验和 `bundle.lock.json` 的形状。引用资料、脚本、测试和 `bundle.lock.json` 保留在插件目录内。它不复用 `inference-model-optimize` 的 YAML/JavaScript 状态机。
 
-安装入口为：
+在 `AgentLoop/` 下按平台选择安装命令。
 
 ```bash
-claude plugin marketplace add .
-claude plugin install ecosystem-code-repository-npu-migration@MindSpeed-Agent
-
-codex plugin marketplace add .
-codex plugin add ecosystem-code-repository-npu-migration@MindSpeed-Agent
+bash install.sh claude-code ecosystem-code-repository-npu-migration
+bash install.sh codex ecosystem-code-repository-npu-migration
 ```
 
 安装后通过 `$ecosystem-code-repository-npu-migration:goal` 启动仓库级迁移；主 Agent 自适应调用其余 specialist skill，直接命令和日志作为证据，`.npu-agent/migration_progress.md` 与 `.npu-agent/compatibility.json` 仅作为轻量工作笔记。完整的目录布局、路径解析规则（`<plugin-root>` 锚点）、skill 协作与发布校验说明见 [ecosystem-code-repository-npu-migration 架构文档](ecosystem-code-repository-npu-migration.md)。
@@ -163,27 +160,15 @@ plugins/inference-model-optimize/
 │   ├── schemas.js                      # 结构化输出 JSON Schema
 │   ├── gates.js                        # 门禁校验函数
 │   └── briefs.js                       # Prompt 模板
-└── skills/                             # symlink → ../../skills/...
-    ├── model-analysis
-    ├── deployment
-    └── performance-optimization
+└── skills/                             # 安装时按技能名创建链接
+    ├── vllm-ascend-serving
+    ├── vllm-ascend-benchmark
+    └── ...
 ```
 
 ### plugin.json
 
-```json
-{
-  "name": "inference-model-optimize",
-  "version": "0.5.0",
-  "skills": [
-    "./skills/model-analysis",
-    "./skills/deployment",
-    "./skills/performance-optimization"
-  ]
-}
-```
-
-插件通过 `.claude-plugin/plugin.json` 声明自身及其依赖的 skill 集合。Claude Code 在加载插件时自动将 `skills/` 下的 symlink 目标注册为可用 skill。
+[插件清单](../plugins/inference-model-optimize/.claude-plugin/plugin.json) 逐项列出推理技能。安装脚本在 `plugins/inference-model-optimize/skills/` 下建立对应链接。批次不变性验收由独立的 `batch-invariance-validation` 插件提供。
 
 ---
 
@@ -472,7 +457,7 @@ orchestrator (AGENT.md)
 Codex 下，orchestrator 通过 Python CLI 驱动状态机引擎：
 
 ```text
-用户 → $mindspeed-agent:inference-model-optimize
+用户 → inference-model-optimize → orchestrator
   → orchestrator (AGENTS.md)
   → python -m engine.state_machine next
   → Codex task/subtask 系统
@@ -691,7 +676,7 @@ class AbstractBackend(ABC):
 ## 文件索引
 
 ```text
-MindSpeed-Agent/
+AgentLoop/
 ├── CLAUDE.md                           # 项目开发规范
 ├── README.md                           # 项目总览
 ├── docs/

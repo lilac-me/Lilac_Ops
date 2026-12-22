@@ -1,21 +1,20 @@
-# MindSpeed-Agent
+# AgentLoop
 
 ## 仓库目的
 
-本仓库是 MindSpeed 系列套件的 Codex 插件，提供一组 skills 用于加速 MindSpeed / Ascend / CANN 平台的开发工作流。
+AgentLoop 提供面向昇腾 NPU 的 Codex 插件和技能，覆盖推理部署、算子调优、模型适配与资料审查。
 
 ## 生态图谱路由（每个会话先判定，再执行）
 
-本仓库内置 **MindSpeed 生态知识图谱**（`catalog/`）：把社区代码仓、插件与
+本仓库内置 **昇腾生态知识图谱**（`catalog/`）：把社区代码仓、插件与
 Skill 能力的关系固化为声明式数据（`repos.yaml` / `plugins.yaml` /
 `task-kinds.yaml` / `intent-examples.yaml`）。遇到以下场景时**先路由、后执行**：
 
-- 用户提到社区代码仓或模型名（MindSpeed / MindSpeed-LLM / ModelLink /
-  MindSpeed-MM / MindSpeed-Bridge / vllm / vllm-ascend / torch-npu /
+- 用户提到社区代码仓或模型名（Megatron-Core / vllm / vllm-ascend / torch-npu /
   triton-ascend / CANN 等），但未指明具体 skill/插件；
 - 用户问"用哪个仓库/插件/方法做 XX"、"怎么优化/迁移/适配/部署/验证 XX"；
 - 需要把一句自然语言拆成 `repo → plugin → agent → skill` 调用链，或需要
-  区分训练框架与推理引擎（如 MindSpeed-LLM vs vllm-ascend）。
+  区分训练框架与推理引擎（如 Megatron-Core 和 vLLM-Ascend）。
 
 路由方式：加载通用插件中的 `ecosystem-routing` skill（`skills/common/common/
 ecosystem-routing/`），按其 R1–R5 规则执行——先读 `catalog/repos.yaml` 做仓库
@@ -36,7 +35,7 @@ ecosystem-routing/`），按其 R1–R5 规则执行——先读 `catalog/repos.
 
 本仓库遵循 **三层架构**：Plugin（应用编排层）→ Agent（角色执行层）→ Skill（知识能力层）。
 
-- **Plugin**：通过 `.Codex-plugin/plugin.json` 注册，定义 Agent 协作顺序
+- **Plugin**：通过 `.codex-plugin/plugin.json` 注册，定义 Agent 协作顺序
 - **Agent**：承担方案设计、代码开发、代码检视、代码测试等角色职责，负责将用户需求分解为 Skill 调用链
 - **Skill**：最小知识单元，由 `SKILL.md` 定义，提供领域知识与工程模板
 
@@ -81,7 +80,7 @@ ecosystem-routing/`），按其 R1–R5 规则执行——先读 `catalog/repos.
 | `hooks` | object | 工具钩子配置 |
 | `license` | string | skill 许可证，如 `"MIT"` |
 | `metadata` | object | 任意键值对扩展元数据 |
-| `compatibility` | string | 兼容性声明，≤500 字符，如 `"MindSpeed >= 1.0.0"` |
+| `compatibility` | string | 兼容性声明，≤500 字符，如 `"CANN >= 8.0"` |
 
 ### 领域与功能分类体系
 
@@ -133,7 +132,6 @@ Skill 按 **两级分类** 组织：领域（domain）+ 功能（function）。`
   - "昇腾"（非"Ascend"）在中文正文中
   - "NPU"（非"npu"）专有名词
   - "CANN" 保持大写
-  - "MindSpeed" 保持 PascalCase
 
 ---
 
@@ -175,9 +173,9 @@ Skill 按 **两级分类** 组织：领域（domain）+ 功能（function）。`
 
 ## 技能数量上限
 
-**Codex 每个会话最多加载 30 个 skill**（截至 2025-12），超出部分被静默忽略。本仓库采用多插件架构（每个领域 Agent 持有独立的 `.Codex-plugin`），每个插件独立计算 skill 数量上限。因此：
+**Codex 每个会话最多加载 30 个 skill**（截至 2025-12），超出部分被静默忽略。本仓库采用多插件架构（每个领域 Agent 持有独立的 `.codex-plugin`），每个插件独立计算 skill 数量上限。因此：
 
-- 主插件 `mindspeed-agent` 仅挂载通用 skills
+- 主插件 `agentloop` 仅挂载通用 skills
 - 领域专用 skills 挂载在对应的 Agent 插件下，按需加载
 - 每个插件内的 skills 总数 ≤ 30
 - 新 skill 合入前需评估是否可合并到现有通用 skill 中

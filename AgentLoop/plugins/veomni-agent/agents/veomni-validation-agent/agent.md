@@ -10,7 +10,6 @@ skills:
   - veomni-precision-alignment
   - veomni-model-adaptation
 user-invocable: true
-author: mindspeed-agent
 ---
 
 # VeOmni Validation Agent（精度验证）

@@ -56,7 +56,7 @@ targets-repo:
 
 ## 使用方式
 
-- 直接调用：`/mindspeed-agent:ascend-profiling-collection`
+- 直接调用：`/inference-model-optimize:ascend-profiling-collection`
 - 描述 profiling 采集需求，由 Claude 自动匹配调用
 
 ## 操作步骤

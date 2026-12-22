@@ -1,6 +1,6 @@
 # 阶段一 Profiling 调用
 
-当 batch invariance 验证流程需要委托给其他 MindSpeed-Agent skill 时，使用本文件中的提示词模板。使用前必须替换尖括号占位符。本地和远程 Phase 1 都调用 `/inference-model-optimize:ascend-profiling-collection`；本地目标使用 `connection-mode=local` 直接采集，不建立 SSH 连接，跳过远程认证展示步骤。
+当 batch invariance 验证流程需要委托给其他 AgentLoop skill 时，使用本文件中的提示词模板。使用前必须替换尖括号占位符。本地和远程 Phase 1 都调用 `/inference-model-optimize:ascend-profiling-collection`；本地目标使用 `connection-mode=local` 直接采集，不建立 SSH 连接，跳过远程认证展示步骤。
 
 ## Phase 1 Profiling 采集
 

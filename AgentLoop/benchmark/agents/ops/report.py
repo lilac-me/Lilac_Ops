@@ -128,7 +128,7 @@ def render_markdown(results: list[dict[str, Any]]) -> str:
     if not results:
         return "# agent benchmark\n\n_No results yet._\n"
 
-    lines: list[str] = ["# MindSpeed-Agent 能力 benchmark — 对比报告", ""]
+    lines: list[str] = ["# AgentLoop 能力 benchmark — 对比报告", ""]
     lines.append("> 排名规则：**完成** > **效果分** > **token 更少**。"
                  "效果分 = 各维度质量加权；"
                  "成本（token/耗时/迭代）单独呈现，不与效果混淆。")

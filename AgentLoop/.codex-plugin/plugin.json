@@ -1,13 +1,13 @@
 {
-  "name": "mindspeed-agent",
+  "name": "agentloop",
   "version": "0.5.0",
-  "description": "Core Codex plugin: ecosystem-routing intent routing plus the catalog knowledge-graph base. Domain skills install on demand via mindspeed-llm / inference-model-optimize / ops / doc-agent (see docs/install-on-demand-design.md).",
+  "description": "Route Ascend NPU development requests to AgentLoop plugins using the repository catalog.",
   "author": {
-    "name": "mindspeed-agent"
+    "name": "lilac-me"
   },
   "license": "MIT",
   "keywords": [
-    "mindspeed",
+    "agentloop",
     "ascend",
     "cann",
     "npu",
@@ -15,10 +15,10 @@
   ],
   "skills": "./skills/common/",
   "interface": {
-    "displayName": "MindSpeed Agent (core)",
-    "shortDescription": "Route requests to the right MindSpeed repo/plugin",
-    "longDescription": "Core intent-routing plugin: ecosystem-routing + catalog knowledge graph. Domain plugins (mindspeed-llm, inference-model-optimize, ops, doc-agent) install on demand after routing hits their domain.",
-    "developerName": "mindspeed-agent",
+    "displayName": "AgentLoop",
+    "shortDescription": "Find the AgentLoop plugin for an Ascend task",
+    "longDescription": "Identify the repository and task, then select a workflow or skill and show how to install its plugin.",
+    "developerName": "lilac-me",
     "category": "Engineering",
     "capabilities": [
       "Interactive",
@@ -26,9 +26,8 @@
       "Write"
     ],
     "defaultPrompt": [
-      "Which MindSpeed repo or plugin should I use for ...",
-      "Route: I want to optimize the mindspeed-llm model",
-      "Install the mindspeed-llm domain plugin for FSDP2 work"
+      "Which plugin should I use to benchmark a vLLM-Ascend service?",
+      "Find the Triton operator optimization workflow."
     ]
   }
 }

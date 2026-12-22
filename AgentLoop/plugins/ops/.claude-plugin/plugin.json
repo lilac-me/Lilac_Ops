@@ -6,22 +6,21 @@
   "skills": [
     "./skills/ops-design",
     "./skills/ascendc-design",
-    "./skills/tilelang-design",
-    "./skills/triton-op-dev",
-    "./skills/ops-bwd-golden",
-    "./skills/tilelang-op-dev",
     "./skills/ascendc-op-dev",
     "./skills/ascendc-vector-dev",
     "./skills/ascendc-adapter-layer",
+    "./skills/triton-op-dev",
+    "./skills/ops-bwd-golden",
+    "./skills/tilelang-design",
+    "./skills/tilelang-op-dev",
     "./skills/ops-test-gen",
     "./skills/ops-profiling",
     "./skills/ops-boundary-survey",
     "./skills/profile-bottleneck-analyzer",
     "./skills/triton-op-source-assembler",
-    "./skills/profile-driven-triton-opt",
-    "./skills/mindspeed-ops-nightly"
+    "./skills/profile-driven-triton-opt"
   ],
   "author": {
-    "name": "mindspeed-agent"
+    "name": "lilac-me"
   }
 }

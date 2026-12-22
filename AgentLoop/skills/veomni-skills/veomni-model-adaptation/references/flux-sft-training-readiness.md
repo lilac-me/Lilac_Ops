@@ -1,6 +1,6 @@
 # Flux DiT SFT 训练前置改动
 
-当用户明确迁移 Flux SFT，且 VeOmni 工作副本包含下列路径时，按本清单实施并验证。这里的文件路径是目标 VeOmni 工作副本中的路径，不在 MindSpeed-Agent 仓库中直接创建同名文件。
+当用户明确迁移 Flux SFT，且 VeOmni 工作副本包含下列路径时，按本清单实施并验证。这里的文件路径是目标 VeOmni 工作副本中的路径，不在 AgentLoop 仓库中直接创建同名文件。
 
 ## 配置与模型声明
 

@@ -10,7 +10,6 @@ skills:
   - veomni-model-analysis
   - veomni-quick-migration
 user-invocable: true
-author: mindspeed-agent
 ---
 
 # VeOmni Orchestrator（迁移闭环）

@@ -18,7 +18,6 @@ tags:
   - aclnn
   - torch-extension
   - delivery
-author: mindspeed-agent
 ---
 
 # Ascend C 算子适配层设计（交付件如何被用户消费）

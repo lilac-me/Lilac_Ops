@@ -1,4 +1,4 @@
-# MindSpeed 生态社区代码仓注册表（Repo 节点）
+# 昇腾生态社区代码仓注册表（Repo 节点）
 # =============================================
 # 图谱事实源之一：定义社区代码仓的 canonical id / 别名 / 类型 / 后端 / 关联。
 # 规则（lint_catalog.py 强校验）：
@@ -13,60 +13,16 @@
 # 对账：urls 可由 CI/脚本用 GitCode/GitHub API 定期刷新，但 id/aliases 必须人工维护。
 
 repos:
-  - id: mindspeed
-    name: MindSpeed
-    aliases: ["MindSpeed", "mindspeed训练库", "MindSpeed 加速库"]
-    kind: training
-    description: 昇腾分布式训练加速库（Megatron 适配层）。
-    backends: [megatron]
-    urls:
-      gitee: https://gitee.com/ascend/MindSpeed
-    related: [mindspeed-llm, megatron-core]
-    notes: "社区主镜像为 gitee/ascend/MindSpeed；github 存在个人 mirror。"
-
-  - id: mindspeed-llm
-    name: MindSpeed-LLM
-    aliases: ["MindSpeed-LLM", "mindspeed-llm", "ModelLink", "modellink", "大模型训练套件", "LLM 训练套件"]
-    kind: llm-training
-    description: 基于昇腾生态的大语言模型分布式训练套件（含 MCore / FSDP2 / MindSpore 三条路径）。
-    backends: [mcore, fsdp2, mindspore]
-    urls:
-      gitcode: https://gitcode.com/Ascend/MindSpeed-LLM
-      github: https://github.com/Ascend/MindSpeed-LLM
-    related: [mindspeed, megatron-core, mindspeed-bridge]
-    notes: "曾用名 ModelLink（2024 年由 ModelLink 更名）；examples/mcore、train_fsdp2.py 等入口众多，路由时需区分后端。"
-
-  - id: mindspeed-mm
-    name: MindSpeed-MM
-    aliases: ["MindSpeed-MM", "mindspeed-mm", "MM 训练套件", "多模态训练套件"]
-    kind: mm-training
-    description: 昇腾多模态大模型（视觉-语言等）训练套件。
-    backends: [mcore, fsdp2]
-    urls:
-      github: https://github.com/Ascend/MindSpeed-MM
-    related: [mindspeed-llm]
-    notes: "多模态场景；MindSpeed-Agent 内 mm-model 技能域当前处于规划阶段。"
-
-  - id: mindspeed-bridge
-    name: MindSpeed-Bridge
-    aliases: ["MindSpeed-Bridge", "mindspeed-bridge", "Bridge", "Megatron-Bridge", "megatron-bridge"]
-    kind: llm-training
-    description: 面向昇腾的开源模型桥接迁移仓库（HF ↔ Megatron 结构，Bridge/Provider/MegatronModel）。
-    backends: [mcore]
-    urls: {}
-    related: [mindspeed-llm, megatron-core]
-    notes: "仓库地址/分支以各 skill 实测为准（bridge-model-adaptation 等引用本地工作区 MindSpeed-Bridge）；v0.3.1 分支依赖 MindSpeed megatron_adaptor，master 已去除。"
-
   - id: megatron-core
     name: Megatron-Core
     aliases: ["Megatron", "Megatron Core", "megatron", "NVIDIA Megatron"]
     kind: upstream
-    description: NVIDIA Megatron-Core / Megatron-LM（上游基础框架，MindSpeed 系列在其上适配）。
+    description: NVIDIA Megatron-Core / Megatron-LM（上游训练框架）。
     backends: [mcore]
     urls:
       github: https://github.com/NVIDIA/Megatron-LM
-    related: [mindspeed-llm, mindspeed-bridge]
-    notes: "上游依赖仓，MindSpeed-Agent 通常不改其源码，仅按版本适配。"
+    related: []
+    notes: "上游依赖仓，AgentLoop 通常不改其源码，仅按版本适配。"
 
   - id: vllm
     name: vLLM

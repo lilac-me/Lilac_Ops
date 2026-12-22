@@ -80,7 +80,7 @@ the installed version/import from the active runtime.
 For the included Qwen3 case:
 
 ```text
-training_backend=Megatron/MindSpeed
+training_backend=Megatron
 inference_backend=vLLM-Ascend
 hardware_backend=Ascend NPU
 evidence_provider=msprobe plus session-local fixed-artifact probes
