@@ -105,7 +105,7 @@ targets-repo:
 | `middle` | `output_len // 2` | 中段（默认） |
 | `tail` | `max(output_len - 100, 0)` | 采集最后 ~20 个迭代 |
 
-迭代数由 `--profile-steps` 控制；输出长度必须覆盖延迟与采集窗口。`max-model-len` 至少覆盖输入加输出。多模态使用 `random-mm` 通过 chat 接口发送图片与文本，目标输入长度包含实测的图片/模板开销；脚本从目标值扣除 `--mm-input-token-overhead` 后生成文本。实测请求 token 和实际 trace 步数仍需核对，不能以参数替代证据。具体 RL 负载及测算流程见 [performance-and-evaluation.md](../../deployment/model-rl-case-guard/references/performance-and-evaluation.md)。
+迭代数由 `--profile-steps` 控制；输出长度必须覆盖延迟与采集窗口。`max-model-len` 至少覆盖输入加输出。多模态使用 `random-mm` 通过 chat 接口发送图片与文本，目标输入长度包含实测的图片/模板开销；脚本从目标值扣除 `--mm-input-token-overhead` 后生成文本。实测请求 token 和实际 trace 步数仍需核对，不能以参数替代证据。
 
 RL 采集优先复用同模型、拓扑和固定输入/输出负载的已有稳定结果，否则根据实际 KV cache 容量与 scheduler 上限留余量估算并发，默认直接采集，不先扫描最大并发，也不默认并发 1。估算值不能标为实测最大值；只有用户明确要求摸最大并发时另行扫描并明确 token 预算。客户端总并发和每 DP 副本的 `max-num-seqs` 分别设置；固定长度负载优先一批请求，只有窗口证据表明不足时才增加，不默认翻倍。中段延迟优先复用校准值，否则采用初始估算，在正式采集 trace 中核对中段 10 步及实际 batch，不能用排队请求数代替执行并发。原始日志落盘，Agent 只读取容量、计数、错误和窗口摘要。
 

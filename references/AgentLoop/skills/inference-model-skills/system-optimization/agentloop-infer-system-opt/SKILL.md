@@ -5,7 +5,7 @@ description: System-configuration exploration before operator optimization for v
 
 # 推理系统配置探索（V2）
 
-本 Skill 由 [agentloop-infer-opt](../../agentloop-infer-opt/SKILL.md) 调用，不独立开启第二个整网优化循环。Codex 是唯一 orchestrator。只在用户授权的实验服务/worktree 执行，不改生产服务。
+本 Skill 由 [agentloop-infer-opt](../../../agentloop-infer-opt/SKILL.md) 调用，不独立开启第二个整网优化循环。Codex 是唯一 orchestrator。只在用户授权的实验服务/worktree 执行，不改生产服务。
 
 ## 一、先并行策略，后算子 Shape
 
