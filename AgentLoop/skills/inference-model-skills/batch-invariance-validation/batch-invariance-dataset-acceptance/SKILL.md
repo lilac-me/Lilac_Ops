@@ -5,7 +5,6 @@ version: 1.1.0
 domain: inference-model
 function: batch-invariance-validation
 tags: [math500, acceptance, consistency]
-author: mindspeed-agent
 targets-repo:
   - vllm-ascend
 ---

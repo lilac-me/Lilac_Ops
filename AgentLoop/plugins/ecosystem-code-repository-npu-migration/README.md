@@ -6,7 +6,7 @@
 
 - 上游仓库：`https://github.com/addsubmuldiv/ecosystem-code-repository-npu-migration.git`
 - 导入基线：`codex/npu-codex-skill-only@4c3a7159e279fb3faf6c9d5e613053abc463d8a6`
-- 上游快照版本为 `0.15.0`；MindSpeed-Agent 归档版本为 `0.15.1`。本目录保存源码快照，不包含上游 Git 历史。
+- 上游快照版本为 `0.15.0`；AgentLoop 归档版本为 `0.15.1`。本目录保存源码快照，不包含上游 Git 历史。
 - `0.16.0`：skill 正本迁移至仓库根 `skills/ecosystem-code-repository-npu-migration/` 并升级为仓库规范富 frontmatter，插件目录改为软链接视图（详见 [架构文档](../../docs/ecosystem-code-repository-npu-migration.md)）。
 
 ## 目录结构
@@ -34,17 +34,17 @@
 
 ```bash
 # 方式一：一键脚本（自动创建软链接/junction 并安装插件）
-bash install.sh claude-code    # Unix，Claude Code
-install.bat claude-code        # Windows，Claude Code
-bash install.sh codex          # Unix，Codex
-install.bat codex              # Windows，Codex
+bash install.sh claude-code ecosystem-code-repository-npu-migration    # Unix，Claude Code
+install.bat claude-code ecosystem-code-repository-npu-migration        # Windows，Claude Code
+bash install.sh codex ecosystem-code-repository-npu-migration          # Unix，Codex
+install.bat codex ecosystem-code-repository-npu-migration              # Windows，Codex
 
 # 方式二：手动安装
-claude plugin marketplace add /path/to/MindSpeed-Agent
-claude plugin install ecosystem-code-repository-npu-migration@MindSpeed-Agent
+claude plugin marketplace add /path/to/Lilac_Ops/AgentLoop
+claude plugin install ecosystem-code-repository-npu-migration@agentloop
 
-codex plugin marketplace add /path/to/MindSpeed-Agent
-codex plugin add ecosystem-code-repository-npu-migration@MindSpeed-Agent
+codex plugin marketplace add /path/to/Lilac_Ops/AgentLoop
+codex plugin add ecosystem-code-repository-npu-migration@agentloop
 ```
 
 ### 触发方式
@@ -129,7 +129,7 @@ external_knowledge_root: /absolute/path/to/kb
 
 ## 发布校验
 
-以下命令从 MindSpeed-Agent 仓库根目录执行：
+以下命令从 `Lilac_Ops/AgentLoop` 目录执行：
 
 ```bash
 python plugins/ecosystem-code-repository-npu-migration/scripts/build_bundle_lock.py --check

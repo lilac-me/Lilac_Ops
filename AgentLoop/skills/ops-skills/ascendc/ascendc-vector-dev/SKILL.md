@@ -22,7 +22,6 @@ tags:
   - datacopy
   - kernel-patterns
   - best-practices
-author: mindspeed-agent
 ---
 
 # Ascend C 算子向量化开发（基础）

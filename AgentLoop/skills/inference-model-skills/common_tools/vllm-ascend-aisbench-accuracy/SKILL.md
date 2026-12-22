@@ -39,7 +39,7 @@ targets-repo:
 
 ## 使用方式
 
-- 直接调用：`/mindspeed-agent:vllm-ascend-aisbench-accuracy`
+- 直接调用：`/inference-model-optimize:vllm-ascend-aisbench-accuracy`
 - 描述精度测试需求，由 Claude 自动匹配调用
 
 ## 操作步骤

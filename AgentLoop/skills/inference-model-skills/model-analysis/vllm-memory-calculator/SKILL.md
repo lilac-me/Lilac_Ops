@@ -14,7 +14,6 @@ tags:
   - architecture-detection
   - operator-analysis
 author: wangxiaoxin-sherie
-compatibility: "MindSpeed >= 1.0.0"
 targets-repo:
   - vllm-ascend
   - vllm

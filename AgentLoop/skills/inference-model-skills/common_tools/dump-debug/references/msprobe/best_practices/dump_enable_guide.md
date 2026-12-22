@@ -47,14 +47,6 @@ F.linear = custom_linear
 
 ### 各框架工具添加位置
 
-#### MindSpeed-LLM
-
-![image.png](https://raw.gitcode.com/user-images/assets/7898473/0a8f98aa-cb39-4c3f-b772-eb7c36fc13a5/image.png 'image.png')
-
-#### MindSpeed-MM
-
-![image.png](https://raw.gitcode.com/user-images/assets/7898473/ddd75cf2-fabb-4ccf-a7cc-bbfd0a7bd6ff/image.png 'image.png')
-
 #### LLaMA-Factory
 
 ![image.png](https://raw.gitcode.com/user-images/assets/7898473/1f1c7307-3f28-440a-8ee7-57e01a5c0fc1/image.png 'image.png')
@@ -98,7 +90,6 @@ compute_ref_log_prob
 | torch_npu   | 2.7.1.post2        |
 | verl        | 0.7.1              |
 | sglang      | 0.5.8              |
-| MindSpeed   | 2.3.0_core_r0.12.1 |
 | Megatron-LM | core_v0.12.1       |
 
 ##### 1. 创建config.json文件，用于配置dump参数

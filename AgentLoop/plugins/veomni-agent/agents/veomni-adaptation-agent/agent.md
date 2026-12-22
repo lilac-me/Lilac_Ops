@@ -12,7 +12,6 @@ skills:
   - veomni-model-adaptation
   - veomni-parallel-recipe
 user-invocable: true
-author: mindspeed-agent
 ---
 
 # VeOmni Adaptation Agent（模型适配）

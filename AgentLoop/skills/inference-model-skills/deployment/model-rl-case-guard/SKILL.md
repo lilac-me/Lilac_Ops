@@ -7,7 +7,6 @@ metadata:
   domain: inference-model
   function: deployment
   tags: [rl, case-guard, verification, vllm-ascend, npu]
-  author: mindspeed-agent
 ---
 
 # 模型 RL 用例看护 (Model RL Case Guard)
@@ -16,7 +15,7 @@ metadata:
 
 ## 统一入口职责
 
-本 skill 是 MindSpeed-Agent 的模型 RL 用例看护统一入口，**主体是 vLLM-Ascend 推理服务与多机特性验证**。模型资产与实现路径审计只作为进入服务验证前的前置步骤；完成前置审计后，按本文件定义的环境检测、基础配置和特性验证循环执行。
+本 skill 是 AgentLoop 的模型 RL 用例看护统一入口，**主体是 vLLM-Ascend 推理服务与多机特性验证**。模型资产与实现路径审计只作为进入服务验证前的前置步骤；完成前置审计后，按本文件定义的环境检测、基础配置和特性验证循环执行。
 
 - **模型资产审计**：读取模型名称、revision、`config.json`、tokenizer、实际建模代码、权重索引和自定义 kernel；核对层数、注意力/KV 头、head dim、RoPE、MoE/MLA/DSA/MTP、特殊 token 及权重键。不得仅根据模型名称或论文推断结构。
 - **模型结构图**：结构审计后按 [references/model-architecture-diagram.md](./references/model-architecture-diagram.md) 生成与实际配置和实现一致的 PNG、可编辑图源及参数证据；全层/减层、逻辑维度/并行分片和 MTP 结构/运行配置分别标注。

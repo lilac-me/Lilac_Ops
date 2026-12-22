@@ -5,7 +5,6 @@ version: 1.1.0
 domain: inference-model
 function: batch-invariance-validation
 tags: [functional-test, tensor-parallel, logprob]
-author: mindspeed-agent
 targets-repo:
   - vllm-ascend
 ---

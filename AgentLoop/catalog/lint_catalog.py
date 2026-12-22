@@ -21,7 +21,7 @@ from catalog.checks_core import BLOCK, run_checks, summarize  # noqa: E402
 
 def print_report(results: list) -> None:
     blocks, warns = summarize(results)
-    print(f"=== MindSpeed-Agent catalog lint ===")
+    print(f"=== AgentLoop catalog lint ===")
     print(f"结果: {len(blocks)} 阻塞 / {len(warns)} 警告\n")
     if blocks:
         print("--- 阻塞问题 ---")

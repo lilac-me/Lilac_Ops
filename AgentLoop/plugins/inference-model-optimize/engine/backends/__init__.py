@@ -1,4 +1,4 @@
-# MindSpeed-Agent Platform Backends
+# AgentLoop Platform Backends
 # ==================================
 # Each backend implements the AbstractBackend interface for its platform.
 #

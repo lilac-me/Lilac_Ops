@@ -16,7 +16,6 @@ tags:
   - golden
   - bisect
   - regression
-author: mindspeed-agent
 license: MIT
 compatibility: "VeOmni >= 0.1"
 ---

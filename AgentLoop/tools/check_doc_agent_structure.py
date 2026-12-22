@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Doc-Agent structural consistency checker for MindSpeed-Agent.
+"""Doc-Agent structural consistency checker for AgentLoop.
 
 Validates the invariants that keep the documentation-agent system self-consistent:
 
@@ -467,7 +467,7 @@ def validate_marketplace(root: pathlib.Path, plugin_version: str,
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--repo", default=None, help="MindSpeed-Agent repo root")
+    parser.add_argument("--repo", default=None, help="AgentLoop repo root")
     args = parser.parse_args(argv)
     root = pathlib.Path(args.repo).resolve() if args.repo else pathlib.Path(__file__).resolve().parent.parent
     if not root.is_dir():

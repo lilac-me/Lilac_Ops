@@ -16,7 +16,6 @@ tags:
   - torch-npu
   - cann
   - smoke-test
-author: mindspeed-agent
 license: MIT
 compatibility: "VeOmni >= 0.1, CANN 8.x"
 ---

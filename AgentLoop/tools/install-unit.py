@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""MindSpeed-Agent 按需安装器（core + 领域 unit）。
+"""AgentLoop 按需安装器（core + 领域 unit）。
 
-安装架构见 docs/install-on-demand-design.md：安装只装 core（mindspeed-agent，
-含 ecosystem-routing + catalog），领域 unit（mindspeed-llm /
-inference-model-optimize / ops / doc-agent）在 ecosystem-routing 命中后按需安装。
+默认安装 agentloop 核心路由，按需安装 catalog/plugins.yaml 中登记的领域插件。
 
 用法：
+    python tools/install-unit.py resolve [core|all|<unit> ...]  # 校验并列出安装单元
     python tools/install-unit.py status                          # 查看各 unit 安装状态
     python tools/install-unit.py dsh <unit>                      # DSH：投影该 unit 技能到 .dsh/skills
     python tools/install-unit.py claude <unit> [--run]           # Claude Code：打印/执行 install_hint
@@ -20,8 +19,6 @@ inference-model-optimize / ops / doc-agent）在 ecosystem-routing 命中后按�
 from __future__ import annotations
 
 import argparse
-import importlib.util
-import json
 import shutil
 import subprocess
 import sys
@@ -54,15 +51,39 @@ def unit_by_id(pid: str):
     return None
 
 
-def find_canonical_skills(root: str) -> list:
-    """Return canonical skill dirs under a skills_root, each holding SKILL.md."""
-    base = ROOT / root
-    out = []
-    if not base.is_dir():
-        return out
-    for sk in sorted(base.rglob("SKILL.md")):
-        out.append(sk.parent)
-    return out
+def find_canonical_skills(unit: dict) -> list:
+    """Only project declared skills, even when another plugin lives below this root."""
+    base = ROOT / unit["install"]["skills_root"]
+    names = unit["skills"]
+    found = {}
+    for path in base.rglob("SKILL.md"):
+        name = path.parent.name
+        if name in names:
+            if name in found:
+                raise ValueError(f"{unit['id']}: duplicate skill {name}")
+            found[name] = path.parent
+    missing = set(names) - found.keys()
+    if missing:
+        raise ValueError(f"{unit['id']}: missing skills {sorted(missing)}")
+    return [found[name] for name in names]
+
+
+def resolve_units(requested: list) -> list:
+    """Validate the complete selection before modifying any installation."""
+    units = {u["id"]: u for u in _units()}
+    core, = [name for name, u in units.items() if u["install"]["unit"] == "core"]
+    selected = [core]
+    for name in requested:
+        if name == "all":
+            selected.extend(units)
+        elif name in units:
+            selected.append(name)
+        elif name != "core":
+            raise ValueError(f"Unknown plugin: {name}")
+    selected = list(dict.fromkeys(selected))
+    for name in selected:
+        find_canonical_skills(units[name])
+    return selected
 
 
 def dsh_project(unit: dict) -> int:
@@ -74,9 +95,9 @@ def dsh_project(unit: dict) -> int:
         return 1
     DSH_SKILLS.mkdir(parents=True, exist_ok=True)
     count = 0
-    for skill_dir in find_canonical_skills(skills_root):
+    for skill_dir in find_canonical_skills(unit):
         target = DSH_SKILLS / skill_dir.name
-        if target.exists():
+        if target.exists() or target.is_symlink():
             if _is_real_dir(target):
                 # 真实目录而非 junction/symlink：跳过避免误删用户内容
                 print(f"  SKIP(real dir): {skill_dir.name}")
@@ -142,7 +163,7 @@ def hint_cmd(unit: dict, platform: str) -> str:
 
 def _remove_link(path: Path) -> None:
     """Remove a junction/symlink safely; never touches a real directory."""
-    if not path.exists():
+    if not path.exists() and not path.is_symlink():
         return
     if _is_real_dir(path):
         return
@@ -175,7 +196,7 @@ def link_plugin_view(unit: dict) -> int:
     view.mkdir(parents=True, exist_ok=True)
     count = 0
     failures = 0
-    for skill_dir in find_canonical_skills(skills_root):
+    for skill_dir in find_canonical_skills(unit):
         target = view / skill_dir.name
         _remove_link(target)
         if target.exists():
@@ -214,18 +235,9 @@ def platform_install(unit: dict, platform: str, run: bool) -> int:
         print(f"ERROR: 未找到 CLI '{cli}'，无法执行（可手动执行上方命令）", file=sys.stderr)
         return 1
     print(f"  执行中...")
-    if name == "mindspeed-scan-issue-agent":
-        if link_plugin_view(unit) != 0:
-            return 1
-        path = ROOT / "plugins" / name / "scripts/package_plugin.py"
-        spec = importlib.util.spec_from_file_location("issue_plugin_package", path)
-        package = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(package)
-        action = "install" if platform == "claude" else "add"
-        with package.materialized_install():
-            rc = subprocess.call(f"{cli} plugin {action} {name}@MindSpeed-Agent", shell=True)
-    else:
-        rc = subprocess.call(cmd, shell=True)
+    if unit["install"]["unit"] != "core" and link_plugin_view(unit):
+        return 1
+    rc = subprocess.call(cmd.split())
     if rc == 0:
         print(f"  {name} 安装成功。请新开会话后再继续任务。")
     else:
@@ -261,17 +273,17 @@ def installed_units(platform: str) -> set:
 
 
 def cmd_status() -> int:
-    print("=== MindSpeed-Agent 按需安装单元状态 ===")
+    print("=== AgentLoop 按需安装单元状态 ===")
     for u in _units():
         name = u.get("id")
         inst = u.get("install") or {}
         unit = inst.get("unit")
         default = inst.get("default_installed")
         skills = u.get("skills", []) or []
-        mark = "已装(core)" if unit == "core" else ("按需" if default is False else "?")
+        mark = "默认安装" if unit == "core" else ("按需" if default is False else "?")
         print(f"- {name:28s} unit={unit:<10} skills={len(skills):>2}  [{mark}]")
     print()
-    print("core 默认已安装；on-demand unit 在路由命中后按需安装：")
+    print("core 默认安装；on-demand unit 在路由命中后按需安装：")
     print("  DSH:    python tools/install-unit.py dsh <unit>")
     print("  Claude: python tools/install-unit.py claude <unit> [--run]")
     print("  Codex:  python tools/install-unit.py codex <unit> [--run]")
@@ -279,18 +291,24 @@ def cmd_status() -> int:
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="MindSpeed-Agent 按需安装器")
-    ap.add_argument("platform", nargs="?", choices=["status", "claude", "codex", "dsh", "link"],
+    ap = argparse.ArgumentParser(description="AgentLoop 按需安装器")
+    ap.add_argument("platform", nargs="?", choices=["status", "claude", "codex", "dsh", "link", "resolve"],
                     help="status/link 或目标平台")
     ap.add_argument("unit", nargs="?", default=None, help="unit id（catalog/plugins.yaml 的插件 id）")
+    ap.add_argument("extra", nargs="*", help="additional units for resolve")
     ap.add_argument("--run", action="store_true", help="claude/codex 模式实际执行安装命令")
     args = ap.parse_args(argv)
 
+    if args.platform == "resolve":
+        print(" ".join(resolve_units([args.unit, *args.extra] if args.unit else [])))
+        return 0
+    if args.extra:
+        ap.error("multiple units require resolve")
     if args.platform == "status" or args.platform is None:
         return cmd_status()
 
     if not args.unit:
-        print("ERROR: 需要指定 unit id（如 mindspeed-llm）", file=sys.stderr)
+        print("ERROR: 需要指定 unit id（如 ops）", file=sys.stderr)
         return 1
     unit = unit_by_id(args.unit)
     if unit is None:
@@ -306,4 +324,7 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except ValueError as exc:
+        sys.exit(f"ERROR: {exc}")

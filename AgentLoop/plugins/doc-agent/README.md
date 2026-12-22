@@ -6,25 +6,25 @@ Doc-Agent 是面向仓库资料工作的统一入口，支持两类任务：检�
 
 ### 安装与确认
 
-在 MindSpeed-Agent 仓库根目录执行与目标平台对应的安装命令。安装脚本会安装本仓库面向该平台的插件，其中包含 Doc-Agent；完整说明见 [MindSpeed-Agent 快速开始](../../README.md)。
+在 `Lilac_Ops/AgentLoop` 目录执行与目标平台对应的安装命令。安装脚本会安装本仓库面向该平台的插件，其中包含 Doc-Agent；完整说明见 [AgentLoop 快速开始](../../README.md)。
 
 Windows（CMD）：
 
 ```cmd
-install.bat codex
-install.bat claude-code
-install.bat all
+install.bat codex doc-agent
+install.bat claude-code doc-agent
+install.bat all doc-agent
 ```
 
 Linux / macOS：
 
 ```bash
-bash install.sh codex
-bash install.sh claude-code
-bash install.sh all
+bash install.sh codex doc-agent
+bash install.sh claude-code doc-agent
+bash install.sh all doc-agent
 ```
 
-只需执行与目标平台对应的一条命令。脚本退出码为 0 且输出 `Doc-Agent installed for Codex` 或 `Doc-Agent installed for Claude Code`，表示安装完成。也可以按平台查询插件状态：
+只需执行与目标平台对应的一条命令。也可以按平台查询插件状态：
 
 ```text
 codex plugin list

@@ -1,8 +1,8 @@
 {
-  "name": "mindspeed-agent",
+  "name": "agentloop",
   "version": "0.1.0",
   "private": true,
-  "description": "Markdown lint tooling for the MindSpeed-Agent repository.",
+  "description": "Markdown lint tooling for the AgentLoop repository.",
   "scripts": {
     "lint:md": "markdownlint-cli2",
     "lint:md:fix": "markdownlint-cli2 --fix"

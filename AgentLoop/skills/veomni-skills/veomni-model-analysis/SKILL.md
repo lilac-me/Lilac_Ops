@@ -14,7 +14,6 @@ tags:
   - model-analysis
   - patchgen
   - feasibility
-author: mindspeed-agent
 license: MIT
 compatibility: "VeOmni >= 0.1"
 ---

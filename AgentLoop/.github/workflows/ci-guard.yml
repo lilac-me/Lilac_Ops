@@ -2,7 +2,7 @@ name: ci-guard
 
 on:
   push:
-    branches: [master, new-main]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -33,15 +33,7 @@ jobs:
 
       # guard 自身自测（防止看护脚本腐化）
       - name: Run guard self-tests
-        run: python -m pytest ci/test_guard.py -q
-
-      - name: Check Issue plugin package
-        run: python -m unittest discover -s plugins/mindspeed-scan-issue-agent/tests -p test_packaging.py -v
-
-      - name: Test Issue workspace and delivery claims
-        run: |
-          python -m unittest discover -s plugins/mindspeed-scan-issue-agent/tests -p test_workspace.py -v
-          python -m unittest discover -s plugins/mindspeed-scan-issue-agent/tests -p test_delivery_claim.py -v
+        run: python -m pytest ci/test_guard.py ci/test_guard_catalog.py ci/test_plugin_install.py -q
 
       - name: Upload guard report
         if: always()

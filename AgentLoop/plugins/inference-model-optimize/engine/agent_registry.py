@@ -91,7 +91,7 @@ def load_agent_registry(repo_root: Path, platform: str = "claude-code") -> dict[
     """Load all agent specs from all plugins, resolved for a specific platform.
 
     Args:
-        repo_root: Root of the MindSpeed-Agent repository.
+        repo_root: Root of the AgentLoop repository.
         platform: 'claude-code' or 'codex'.
 
     Returns:

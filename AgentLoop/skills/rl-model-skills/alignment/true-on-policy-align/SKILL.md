@@ -33,8 +33,6 @@ license: MIT
 
 ## 与仓库现有 Skill 的边界
 
-- `align-mindspeed-transformers-precision` 和 `bridge-precision-alignment` 主要验证
-  Hugging Face 与 MindSpeed 实现之间的模型迁移精度、logits 和 cosine 门禁；
 - 本 Skill 处理训练路径与推理或 rollout 路径之间的 exact Tensor 首差异、受保护
   replay、权重或运行状态转换以及原始拓扑复验；
 - 若任务只要求根据已有 dump 生成轻量根因报告，不进入完整 discovery、repair 和

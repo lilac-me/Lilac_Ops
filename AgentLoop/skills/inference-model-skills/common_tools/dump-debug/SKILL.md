@@ -22,7 +22,6 @@ tags:
   - dump
   - triage
   - ascend
-author: mindspeed-agent
 ---
 
 # dump-debug（vLLM-Ascend 推理精度定位）
@@ -146,7 +145,7 @@ L4/L5 得到怀疑算子但用户未选择 Dump、或证据不足时为 `PARTIAL
 
 ## 使用方式
 
-- 直接调用：`/mindspeed-agent:dump-debug`。
+- 直接调用：`/inference-model-optimize:dump-debug`。
 - 或描述精度异常定位 / 图模式-eager 不一致 / reduction / CANN 环境差异乱码排查需求，
   由上下文自动匹配。
 

@@ -19,7 +19,6 @@ tags:
   - optimization
   - gemm
   - npu
-author: mindspeed-agent
 compatibility: "tilelang >= 0.1.15, numpy == 1.26.4, ml-dtypes < 0.5, Python 3.12, CANN >= 9.0.0 (Ascend 950) / CANN 8.3+ (A2/A3 tilelang-mlir-ascend)"
 targets-repo:
   - tilelang

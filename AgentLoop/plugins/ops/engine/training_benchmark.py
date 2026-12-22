@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""启动一次 MindSpeed/Megatron 训练，从逐 iteration 日志导出整网计时和 loss。"""
+"""启动一次 使用 Megatron 格式日志的训练任务，从逐 iteration 日志导出整网计时和 loss。"""
 from __future__ import annotations
 
 import argparse

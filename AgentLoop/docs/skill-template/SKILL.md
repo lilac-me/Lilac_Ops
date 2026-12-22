@@ -41,7 +41,7 @@ function: performance-optimization
 
 # ⭐ 推荐：搜索/过滤标签，最多 5 个
 tags:
-  - mindspeed
+  - npu
   - ascend
   - training
 
@@ -71,7 +71,7 @@ author: your-github-username
 # license: MIT
 
 # 🔧 compatibility：兼容性声明，≤500 字符
-# compatibility: MindSpeed >= 1.0.0, CANN >= 8.0
+# compatibility: CANN >= 8.0
 
 # 🔧 metadata：任意扩展元数据
 # metadata:
@@ -102,7 +102,7 @@ author: your-github-username
 
 在 Claude Code 中，可通过以下方式调用：
 
-- 直接输入 `/mindspeed-agent:<skill-name>`
+- 直接输入 `/<plugin-name>:<skill-name>`
 - 或由 Claude 根据上下文自动匹配调用
 
 ## 操作步骤
@@ -127,7 +127,7 @@ author: your-github-username
 
 - 常见错误及处理方式
 - 权限或环境依赖
-- 与 MindSpeed/Ascend/CANN 版本的兼容性
+- 与 Ascend/CANN 版本的兼容性
 
 ## 参考信息
 

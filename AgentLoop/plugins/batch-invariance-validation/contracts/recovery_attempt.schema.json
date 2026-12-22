@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://mindspeed-agent.local/batch-invariance-validation/recovery_attempt.schema.json",
+  "$id": "https://agentloop.local/batch-invariance-validation/recovery_attempt.schema.json",
   "title": "Evidence-driven bounded recovery attempt",
   "type": "object",
   "additionalProperties": true,

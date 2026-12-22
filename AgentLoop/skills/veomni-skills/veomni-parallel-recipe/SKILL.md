@@ -16,7 +16,6 @@ tags:
   - sequence-parallel
   - expert-parallel
   - devicemesh
-author: mindspeed-agent
 license: MIT
 compatibility: "VeOmni >= 0.1"
 ---

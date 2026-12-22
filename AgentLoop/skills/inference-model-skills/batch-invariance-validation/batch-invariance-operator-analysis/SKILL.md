@@ -5,7 +5,6 @@ version: 1.1.0
 domain: inference-model
 function: batch-invariance-validation
 tags: [profiling, operator, batch-invariance]
-author: mindspeed-agent
 targets-repo:
   - vllm-ascend
 ---

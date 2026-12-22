@@ -19,7 +19,6 @@ skills:
   - ops-profiling
   - ops-boundary-survey
 user-invocable: true
-author: mindspeed-agent
 ---
 
 # 算子落地 Agent（ops-implement-agent）

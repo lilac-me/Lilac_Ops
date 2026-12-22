@@ -126,9 +126,9 @@ def _ssh_askpass_script(password: str) -> Path:
     # sessions with different passwords (e.g. multi-node head vs worker) cannot
     # clobber each other's shared askpass file; both are removed at exit.
     uniq = f"{os.getpid()}-{uuid.uuid4().hex[:12]}"
-    pwd_file = Path(tempfile.gettempdir()) / f"mindspeed-askpass-{uniq}.pwd"
+    pwd_file = Path(tempfile.gettempdir()) / f"agentloop-askpass-{uniq}.pwd"
     _atomic_write_text(pwd_file, password + "\r\n")
-    target = Path(tempfile.gettempdir()) / f"mindspeed-askpass-{uniq}.cmd"
+    target = Path(tempfile.gettempdir()) / f"agentloop-askpass-{uniq}.cmd"
     content = (
         "@echo off\r\n"
         f"type \"{pwd_file}\"\r\n"

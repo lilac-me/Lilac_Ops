@@ -19,9 +19,9 @@ from ci.checks import knowledge_graph as kg_check  # noqa: E402
 
 GOOD_REPOS = """\
 repos:
-  - id: mindspeed-llm
-    name: MindSpeed-LLM
-    aliases: ["ModelLink", "mindspeed-llm"]
+  - id: megatron-core
+    name: Megatron-Core
+    aliases: ["Megatron-LM", "megatron-core"]
     kind: llm-training
     backends: [mcore]
     urls: {}
@@ -37,10 +37,10 @@ repos:
 
 GOOD_PLUGINS = """\
 plugins:
-  - id: mindspeed-agent
-    name: mindspeed-agent
+  - id: agentloop
+    name: agentloop
     platforms: [claude, codex, dsh]
-    repo_affinity: [mindspeed-llm]
+    repo_affinity: [megatron-core]
     skills: []
     workflow: ""
     install:
@@ -48,18 +48,18 @@ plugins:
       default_installed: true
       skills_root: skills
       install_hint:
-        claude: "claude plugin install mindspeed-agent@X"
-        codex: "codex plugin add mindspeed-agent@X"
-        dsh: "python tools/install-unit.py dsh mindspeed-agent"
+        claude: "claude plugin install agentloop@X"
+        codex: "codex plugin add agentloop@X"
+        dsh: "python tools/install-unit.py dsh agentloop"
 """
 
 # 一个额外 on-demand 插件（用于多插件/非 core 场景测试）
 ONDEMAND_PLUGIN = """\
 plugins:
-  - id: mindspeed-agent
-    name: mindspeed-agent
+  - id: agentloop
+    name: agentloop
     platforms: [claude, codex, dsh]
-    repo_affinity: [mindspeed-llm]
+    repo_affinity: [megatron-core]
     skills: []
     workflow: ""
     install:
@@ -67,13 +67,13 @@ plugins:
       default_installed: true
       skills_root: skills
       install_hint:
-        claude: "claude plugin install mindspeed-agent@X"
-        codex: "codex plugin add mindspeed-agent@X"
-        dsh: "python tools/install-unit.py dsh mindspeed-agent"
+        claude: "claude plugin install agentloop@X"
+        codex: "codex plugin add agentloop@X"
+        dsh: "python tools/install-unit.py dsh agentloop"
   - id: demo-llm
     name: demo-llm
     platforms: [claude, codex, dsh]
-    repo_affinity: [mindspeed-llm]
+    repo_affinity: [megatron-core]
     skills: [demo-llm-skill]
     workflow: ""
     install:
@@ -90,16 +90,16 @@ GOOD_TASKS = """\
 task-kinds:
   - id: perf-optimize
     trigger_words: [优化, 性能]
-    plugins: [mindspeed-agent]
+    plugins: [agentloop]
     skills: []
 """
 
 GOOD_INTENTS = """\
 intents:
-  - text: "我想优化 mindspeed-llm 的模型"
-    expected_repos: [mindspeed-llm]
+  - text: "我想优化 megatron-core 的模型"
+    expected_repos: [megatron-core]
     expected_task: null
-    expected_plugins: [mindspeed-agent]
+    expected_plugins: [agentloop]
     note: "验收金句"
 """
 
@@ -108,7 +108,7 @@ GOOD_SKILL = """\
 name: demo-llm-skill
 description: This skill should be used when the user asks to demo.
 targets-repo:
-  - mindspeed-llm
+  - megatron-core
 ---
 
 # Demo
@@ -149,7 +149,7 @@ class TestKnowledgeGraphCheck:
         assert _levels(results, BLOCK) == []
 
     def test_alias_conflict_blocks(self, tmp_path):
-        repos = GOOD_REPOS.replace('aliases: ["ModelLink", "mindspeed-llm"]',
+        repos = GOOD_REPOS.replace('aliases: ["Megatron-LM", "megatron-core"]',
                                    'aliases: ["vllm-ascend"]')  # collides with other id/alias
         _setup_catalog(tmp_path, repos=repos)
         results = kg_check.check_knowledge_graph(tmp_path)
@@ -157,19 +157,19 @@ class TestKnowledgeGraphCheck:
 
     def test_bad_targets_repo_blocks(self, tmp_path):
         _setup_catalog(tmp_path)
-        bad_skill = GOOD_SKILL.replace("mindspeed-llm", "ghost-repo")
+        bad_skill = GOOD_SKILL.replace("megatron-core", "ghost-repo")
         _write(tmp_path, "skills/demo-skills/common/demo-llm-skill/SKILL.md", bad_skill)
         results = kg_check.check_knowledge_graph(tmp_path)
         assert any(r.check == "catalog.skill.targets" for r in _levels(results, BLOCK))
 
     def test_intent_miss_blocks(self, tmp_path):
-        _setup_catalog(tmp_path, intents=GOOD_INTENTS.replace("mindspeed-llm", "mindspeed-mm"))
+        _setup_catalog(tmp_path, intents=GOOD_INTENTS.replace("megatron-core", "unknown-repo"))
         _write(tmp_path, "skills/demo-skills/common/demo-llm-skill/SKILL.md", GOOD_SKILL)
         results = kg_check.check_knowledge_graph(tmp_path)
         assert any(r.check == "catalog.intents.repo" for r in _levels(results, BLOCK))
 
     def test_plugin_affinity_missing_repo_blocks(self, tmp_path):
-        _setup_catalog(tmp_path, plugins=GOOD_PLUGINS.replace("mindspeed-llm", "ghost-repo"))
+        _setup_catalog(tmp_path, plugins=GOOD_PLUGINS.replace("megatron-core", "ghost-repo"))
         results = kg_check.check_knowledge_graph(tmp_path)
         assert any(r.check == "catalog.plugins.affinity" for r in _levels(results, BLOCK))
 
@@ -207,9 +207,9 @@ class TestGuardWithCatalog:
         mp = root / ".claude-plugin"
         mp.mkdir(parents=True)
         (mp / "plugin.json").write_text(
-            '{"name": "mindspeed-agent", "version": "1.0.0", "skills": ["./skills"]}', encoding="utf-8")
+            '{"name": "agentloop", "version": "1.0.0", "skills": ["./skills"]}', encoding="utf-8")
         (mp / "marketplace.json").write_text(
-            '{"name": "test", "repository": "x", "plugins": [{"name": "mindspeed-agent", "version": "1.0.0", "source": "."}]}',
+            '{"name": "test", "repository": "x", "plugins": [{"name": "agentloop", "version": "1.0.0", "source": "."}]}',
             encoding="utf-8")
 
     def test_guard_exit_0_with_catalog(self, tmp_path):
@@ -219,7 +219,7 @@ class TestGuardWithCatalog:
     def test_guard_exit_1_on_catalog_block(self, tmp_path):
         self._setup_minimal(tmp_path)
         # break catalog alias uniqueness -> guard should block
-        repos = GOOD_REPOS.replace('aliases: ["ModelLink", "mindspeed-llm"]',
+        repos = GOOD_REPOS.replace('aliases: ["Megatron-LM", "megatron-core"]',
                                    'aliases: ["vllm-ascend"]')
         (tmp_path / "catalog" / "repos.yaml").write_text(textwrap.dedent(repos), encoding="utf-8")
         assert guard.main(["--repo", str(tmp_path)]) == 1

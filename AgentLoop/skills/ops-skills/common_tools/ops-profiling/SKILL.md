@@ -16,8 +16,7 @@ tags:
   - performance-analysis
   - ascend
   - triton
-author: mindspeed-agent
-compatibility: MindSpeed >= 0.1.0, CANN >= 9.1.0
+compatibility: CANN >= 9.1.0
 targets-repo:
   - triton-ascend
 ---
