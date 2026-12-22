@@ -9,4 +9,4 @@ description: AgentLoop V2：先优化 vLLM-Ascend 的并行、Graph 和多流配
 
 提交算力银行实验沿用已接入的提交能力；保留源 Trial 的缓存与产物。查状态和日志优先走 Merlin CLI；编译缓存放在任务内可写、支持文件锁的本地盘，NAS 用于保留实验结果。
 
-上游分支：`agentloop-infer-opt-v2`；固定版本：`lilac-me/Lilac_Ops@efa7d6c51ca801a66f5f576b40c7201af81d071a`。
+上游分支：`agentloop-infer-opt-v2`；固定版本：`lilac-me/Lilac_Ops@d446cee85f842f54afabde76d5b03965b38ea087`。
