@@ -286,7 +286,7 @@ def _build_profiler_config(args: argparse.Namespace, output_dir: str) -> dict[st
         raise ValueError("Requested profiling window extends beyond generated output")
     return {"profiler": "torch", "delay_iterations": delay,
             "max_iterations": args.profile_steps, "torch_profiler_dir": output_dir,
-            "torch_profiler_with_stack": False, "ignore_frontend": args.ignore_frontend}
+            "torch_profiler_with_stack": True, "ignore_frontend": args.ignore_frontend}
 
 
 def _stop_profile_and_flush(target, port: int, *, conda_env: str | None = None) -> dict[str, Any]:
@@ -469,7 +469,7 @@ def main(argv: list[str] | None = None) -> int:
         "mode": args.mode,
         "enable_expert_parallel": bool(args.enable_expert_parallel),
         "api_server_count": args.api_server_count,
-        "torch_profiler_with_stack": False,
+        "torch_profiler_with_stack": True,
         "torch_profiler_dir": torch_profiler_dir,
         "profile_phase": args.profile_phase,
         "delay_iterations": profiler_config["delay_iterations"],

@@ -1,15 +1,54 @@
-# AgentLoop
+# AgentLoop 训推优化
 
-## 训练与推理整网优化
+`main` 将 [训练优化](TRAIN.md) 和 [推理 V3](INFER.md) 接到同一入口。共享 Profiling 解析、算子实现语言判断和 CANNBot 派发。两端分别确定基线、验收和回滚，保留原来的单端入口。
 
-这两条开发线各有自己的入口、初始化脚本和验收流程。按任务选择对应分支。
+## 本机演示
 
-| 任务 | 分支 | 入口 |
-| --- | --- | --- |
-| Megatron、FSDP/FSDP2 训练调优 | [agentloop-train-opt-lite](https://github.com/lilac-me/Lilac_Ops/tree/agentloop-train-opt-lite/AgentLoop) | `agentloop-train-opt` |
-| vLLM-Ascend 推理调优与 AISBench 回归 | [agentloop-infer-opt-v3](https://github.com/lilac-me/Lilac_Ops/tree/agentloop-infer-opt-v3/AgentLoop) | `agentloop-infer-opt` |
+在 `Lilac_Ops/AgentLoop` 目录运行。使用 Python 3 和合成数据，无需 NPU、模型权重或 API Key。
 
-## 本目录的插件
+```bash
+python3 scripts/demo_joint.py
+```
+
+脚本先打印执行计划，再模拟训练候选筛选和推理 V3 的接入与回滚。输出目录由脚本打印。`runs/summary.json` 汇总两个流程的状态，`runs/train/summary.json` 记录训练搜索，`runs/infer/result.json` 记录推理任务。演示数据只用于检查流程。
+
+## 接入项目
+
+```bash
+# 从目标项目根目录运行，路径替换为本机 checkout
+bash /path/to/Lilac_Ops/AgentLoop/init.sh project codex "$PWD"
+```
+
+默认同时注册两端。最后加 `train` 或 `infer` 可单独安装。`codex` 可换为 `claude`、`trae` 或 `opencode`。初始化只在目标项目创建技能链接，遇到同名冲突会在写入前停止。新开会话后可直接输入：
+
+> 用 agentloop-opt 分别优化当前模型的训练和 vLLM-Ascend 推理。训练保持工作量与精度，提升整步吞吐。推理固定请求集和延迟约束，提升 AISBench 输出吞吐。先给出两边的基线和预算，再分开报告单算子收益与整网收益。
+
+| 目标 | 入口 | 优化流程 | 验收 |
+| --- | --- | --- | --- |
+| 训练 | [agentloop-train-opt](skills/agentloop-train-opt/SKILL.md) | 容量与并行切分 → 计算、通信、显存和 Free → 组合复测 | [整步耗时、吞吐、MFU、loss 与梯度](docs/train-e2e-acceptance.md) |
+| 推理 V3 | [agentloop-infer-opt](skills/agentloop-infer-opt/SKILL.md) | 并行、Graph 与多流 → 分阶段热点 → 动态 Worker 探索 → 逐个接入 | [AISBench、精度、成功率与 SLO](docs/infer-e2e-acceptance.md) |
+| 联合 | [agentloop-opt](skills/agentloop-opt/SKILL.md) | 先训练，后推理。当前作业等待外部操作时暂停 | 各自保留证据和回滚点，分别汇报 |
+
+## 运行已准备好的实验
+
+实机执行需要接好[训练适配器](skills/agentloop-train-opt/references/adapter.md)、[推理 V3 适配器和初始账本](docs/v3-adaptive-pool.md)，按任务准备 [CANNBot](docs/cannbot.md)。两个工作目录和目标模型副本应相互隔离。调度器不会将训练权重自动发布到推理服务。
+
+```bash
+# 单端原有参数和退出码保持不变
+python3 agentloop.py train --help
+python3 agentloop.py infer --help
+
+# 先检查联合计划。将 EXP 替换为已准备好的实验目录
+EXP=/path/to/experiment
+python3 agentloop.py both "$EXP/runs" \
+  --policy "$EXP/policy.json" --budget 8 \
+  --config "$EXP/config.json" --plan "$EXP/plan.json" --ledger "$EXP/ledger" \
+  --dry-run --adapter python3 "$EXP/train_adapter.py"
+```
+
+`--budget` 是训练冷启动预算，推理按自己的计划和资源配置运行。`--dry-run` 只检查策略和计划。实机运行时去掉该选项，`--adapter` 和后续参数放在最后。未提供训练适配器时，训练按原协议输出请求并以状态码 3 暂停，填好结果后在同一目录继续。训练受阻时不启动推理。已跑完搜索但无正收益时仍可执行独立的推理验收。推理已开始后，按账本恢复并为新一轮指定新的输出目录。
+
+## 其他插件的独立安装
 
 以下命令适用于包含 `install.sh` 的插件目录。安装需要 Python 3、PyYAML 和所选平台的 CLI。
 

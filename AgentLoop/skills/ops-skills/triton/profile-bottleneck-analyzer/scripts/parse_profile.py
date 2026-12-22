@@ -23,7 +23,8 @@ import shutil
 import tempfile
 import zipfile
 
-from collections import defaultdict
+from collections import Counter, defaultdict
+from opportunities import identify
 
 DEFAULT_CONFIG = {
     "bottleneck_threshold": 0.03,
@@ -62,7 +63,7 @@ def open_profile(source):
     raise ValueError(f"输入既不是目录也不是 zip: {source}")
 
 
-def load_kernel_details(csv_path):
+def load_kernel_details(csv_path, step_ids=None):
     """读 kernel_details，返回 {step: {name: duration_sum}} + 每 step 列 Name/Step Id/Duration。
 
     以 header 名取列；Duration 数字转换失败的行跳过；Step Id 非数字的行（异步/N/A）无法归 step 跳过。
@@ -70,7 +71,7 @@ def load_kernel_details(csv_path):
     per_step_op = defaultdict(lambda: defaultdict(float))  # step -> name -> duration
     per_step_total = defaultdict(float)
     name_samples = defaultdict(list)                        # name -> (shape, dtype, core)
-    with open(csv_path, newline="") as f:
+    with open(csv_path, encoding="utf-8-sig", newline="") as f:
         reader = csv.DictReader(f)
         for row in reader:
             step = str(row.get("Step Id", "")).strip()
@@ -82,6 +83,8 @@ def load_kernel_details(csv_path):
             except ValueError:
                 continue
             step = str(int(step_f))
+            if step_ids is not None and step not in step_ids:
+                continue
             try:
                 dur = float(str(row.get("Duration(us)", "")).strip())
             except ValueError:
@@ -154,7 +157,7 @@ def build_candidates(per_step_op, per_step_total, steady_steps, name_samples, cf
         _seen = set()
         shapes = []
         for smp in name_samples.get(name, []):
-            key = smp["shape"]
+            key = (smp["shape"], smp["dtype"], smp["core"])
             if key in _seen:
                 continue
             _seen.add(key)
@@ -181,6 +184,7 @@ def main():
     ap.add_argument("-o", "--outdir", required=True)
     ap.add_argument("--config", default=None, help="可选 config.json 覆盖默认阈值/规则")
     ap.add_argument("--max-shapes", type=int, default=None)
+    ap.add_argument("--step-ids", type=int, nargs="+", help="restrict durations, shapes and opportunities to these scheduler-joined steps")
     args = ap.parse_args()
 
     cfg = dict(DEFAULT_CONFIG)
@@ -197,13 +201,32 @@ def main():
         st_path = locate_csv(root, "step_trace_time.csv")
         if not kd_path:
             raise SystemExit("FAIL: profile 内找不到 kernel_details.csv，请检查 profiler 产物。")
-        per_step_op, per_step_total, name_samples = load_kernel_details(kd_path)
-        steady_steps = load_steady_steps(st_path, set(per_step_total.keys()))
+        included = {str(i) for i in args.step_ids} if args.step_ids is not None else None
+        per_step_op, per_step_total, name_samples = load_kernel_details(kd_path, included)
+        if included is None:
+            steady_steps = load_steady_steps(st_path, set(per_step_total.keys()))
+        else:
+            missing = included - per_step_total.keys()
+            if missing:
+                raise ValueError(f"scheduler steps missing from kernel table: {sorted(missing)}")
+            steady_steps = sorted(included, key=int)
+            histograms = {}
+            for name, samples in name_samples.items():
+                counts = Counter((s["shape"], s["dtype"], s["core"]) for s in samples)
+                histograms[name] = [dict(shape=shape, dtype=dtype, core=core, calls=count)
+                                    for (shape, dtype, core), count in counts.most_common()]
+            with open(os.path.join(args.outdir, "shape_histograms.json"), "w") as f:
+                json.dump(histograms, f, ensure_ascii=False, indent=2)
         candidates = build_candidates(per_step_op, per_step_total, steady_steps,
                                       name_samples, cfg)
         threshold = float(cfg["bottleneck_threshold"])
         if threshold > 0:
             candidates = [c for c in candidates if c["mean_op_ratio"] >= threshold]
+        opportunities = identify(kd_path, steady_steps, threshold,
+                                 cfg.get("fusion_max_gap_us", 5.0), cfg["max_shapes"])
+        matmul_names = {item["name"] for item in opportunities["matmul_mfu"]}
+        for candidate in candidates:
+            candidate["route"] = "matmul_mfu" if candidate["name"] in matmul_names else "latency"
         weak = [c for c in candidates if c["tier"] == "weak"]
         strong = [c for c in candidates if c["tier"] == "strong"]
 
@@ -223,6 +246,8 @@ def main():
             "note": "weak 归入待人工核定，不改判，不自动进 S4。",
             "candidates": candidates,
         }
+        with open(os.path.join(args.outdir, "opportunities.json"), "w") as f:
+            json.dump(opportunities, f, indent=2, ensure_ascii=False, allow_nan=False)
         with open(os.path.join(args.outdir, "candidates.json"), "w") as f:
             json.dump(result, f, indent=2)
         print(f"OK: {len(strong)} strong / {len(weak)} weak candidates (≥ {threshold:.1%}) "

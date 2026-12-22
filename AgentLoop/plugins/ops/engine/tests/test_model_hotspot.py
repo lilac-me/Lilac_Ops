@@ -92,6 +92,13 @@ class PipelineTests(unittest.TestCase):
         (out/'report.md').write_text('算子级归因；替换回图由外层执行。\n调优过程 triton-latency-optimizer scan_complete')
         return out,summary
 
+    def test_small_candidates_survive_training_default(self):
+        self.worker.write_text(WORKER.replace("('other_kernel',25)", "('other_kernel',1)"))
+        self.cfg["analyzer"] = {"max_shapes": 4}
+        flow.write(self.config, self.cfg)
+        state = flow.read(self.prepare() / "state.json")
+        self.assertIn("other_kernel", {task["name"] for task in state["tasks"]})
+
     def test_one_profile_fixed_batch_one_regression(self):
         run=self.prepare()
         self.deliver(run)
@@ -185,7 +192,15 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(flow.finish(run)['status'],'NO_CHANGES')
         self.assertEqual((self.model/'calls.txt').read_text().splitlines(),['profile','baseline'])
 
-    def test_same_file_patch_conflict_keeps_first_valid_candidate(self):
+    def test_operator_gain_without_model_gain_rolls_back(self):
+        self.worker.write_text(self.worker.read_text().replace("80 if optimized else 100", "100"))
+        run=self.prepare(); self.deliver(run)
+        state=flow.finish(run)
+        self.assertEqual(state['status'],'ROLLED_BACK')
+        self.assertEqual(state['comparison']['acceptance_reason'],'NO_E2E_GAIN')
+        self.assertEqual(self.source.read_bytes(),self.original)
+
+    def test_second_candidate_deferred_even_if_artifacts_exist(self):
         self.cfg['source_map']['other_kernel']={'source':'kernel.py'}
         flow.write(self.config,self.cfg)
         run=self.prepare();out,summary=self.deliver(run)
@@ -196,8 +211,17 @@ class PipelineTests(unittest.TestCase):
         summary['op_name']='other_kernel';flow.write(second_dir/'summary.json',summary)
         state=flow.finish(run)
         self.assertEqual(state['status'],'COMPLETED')
-        self.assertEqual([t['status'] for t in state['tasks'][:2]],['APPLIED','REJECTED'])
+        self.assertEqual([t['status'] for t in state['tasks'][:2]],['APPLIED','DEFERRED'])
         self.assertIn('optimized',self.source.read_text())
+
+    def test_explicit_target_selects_only_that_candidate(self):
+        self.cfg['source_map']['other_kernel']={'source':'kernel.py'}
+        self.cfg['target_operator']='other_kernel'
+        flow.write(self.config,self.cfg)
+        run=self.prepare()
+        state=flow.read(run/'state.json')
+        self.assertEqual(state['selected_operator']['name'],'other_kernel')
+        self.assertEqual([t['status'] for t in state['tasks'][:2]],['DEFERRED','PENDING'])
 
     def test_full_cli_dispatches_tuner_and_measures_once(self):
         tuner=self.root/'tuner.py'
@@ -258,6 +282,24 @@ class MetricsTests(unittest.TestCase):
         self.assertTrue(compare(a,b,1e-5,1e-3,0)['accuracy_passed'])
         b['samples'][0]['step']=2
         with self.assertRaises(ValueError):compare(a,b,1e-5,1e-3,0)
+
+    def test_zero_or_small_e2e_gain_is_not_accepted(self):
+        a=self.payload(); b=self.payload()
+        for latency in (10, 9.95, 10.1):
+            b['samples'][0]['step_time_ms']=latency
+            r=compare(a,b,1e-5,1e-3,5)
+            self.assertFalse(r['accepted'])
+            self.assertFalse(r['e2e_gain_passed'])
+        b['samples'][0]['step_time_ms']=9.8
+        self.assertTrue(compare(a,b,1e-5,1e-3,0)['accepted'])
+        self.assertFalse(compare(a,b,1e-5,1e-3,0,3)['accepted'])
+        with self.assertRaises(ValueError):compare(a,b,1e-5,1e-3,0,0)
+
+    def test_mean_gain_without_median_gain_is_not_accepted(self):
+        a=self.payload(); b=self.payload()
+        a['samples']=[dict(step=i,step_time_ms=x,loss=0.0) for i,x in enumerate([10,10,30])]
+        b['samples']=[dict(step=i,step_time_ms=x,loss=0.0) for i,x in enumerate([10,10,15])]
+        self.assertFalse(compare(a,b,1e-5,1e-3,0)['accepted'])
 
     def test_training_log_and_duplicate_ranks(self):
         text='iteration 1/10 | elapsed time per iteration (ms): 120 | lm loss: 1.2E+00\n'
