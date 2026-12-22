@@ -1,23 +1,25 @@
-# 整网单批热点优化
+# 整网单算子热点优化
 
-一次采集确定本轮热点，逐个调用已有算子工作流，统一接回模型后只做一次整网回归。
-整网没有目标 MFU、没有外层寻优循环，也不根据回归结果自动重新采集热点。
+一次采集确定热点候选，本轮仅选一个算子，由 CANNBot 自主多轮迭代，接回模型后做一次独立整网回归。
+这里描述 `model_hotspot.py` 的单次执行。多轮重排、组合、复采和验收由[训练总入口](../../../../agentloop-train-opt/SKILL.md)编排。
 
 ## 执行顺序
 
 1. `profile_command` 启动原始训练并采集一个稳态窗口，结果放入本轮 `profile/`。
 2. 解析一次 profiler，冻结候选与实际源码；多 rank 产物必须用 `profile_subdir` 选择统计 rank。
 3. `benchmark_command` 在关闭 profiler 的配置下测量基线。
-4. 对固定清单内的强候选串行调用 S3/S4–S6，算子内部沿用现有调优目标与退出规则。
-5. 校验每个补丁，在临时目录先测试整批应用；冲突或不合格候选单独拒绝。
+4. 对选定的单个强候选调用 S3/S4–S6，算子内部沿用现有调优目标与退出规则。
+5. 校验每个补丁，在临时目录试应用选定补丁；不合格则拒绝。
 6. 将可采纳补丁应用到模型源码，用相同 `benchmark_command` 测量一次优化后训练。
-7. 输出对比报告；训练失败、loss 超差或性能退化时还原本轮修改的源码，保留测量与诊断记录。
+7. 输出对比报告；训练失败、loss 超差或整网收益不足时还原本轮修改的源码，保留测量与诊断记录。
 
 profiling 只采集一次。为避免采集开销干扰前后对比，另有两次关闭 profiler 的计时运行
 （原始基线、优化后各一次）；它们不再次筛选热点。若没有可采纳补丁，报告 `NO_CHANGES`，
 不再启动优化后训练，也不虚构「1×」实测结果。
 
 ## 配置与入口
+
+统一 Megatron / FSDP 后端及固定 Step Hook 接入见 [training-backend.md](training-backend.md)。以下旧版命令配置仍可使用；新配置不同时填写旧的 phase commands。
 
 复制同目录 `model-pass.example.json`，填写实际训练仓、启动命令及源码映射。
 在已具备模型、数据、CANN/NPU 和 cannbot skills 的训练环境中运行；本机无需替训练框架重写启动器。
@@ -34,13 +36,12 @@ python3 plugins/ops/engine/model_hotspot.py run \
 ```bash
 python3 plugins/ops/engine/model_hotspot.py prepare \
   --config /path/to/model-pass.json --out /path/to/results
-# 使用打印的 RUN_DIR，按 operators/op_*/prompt.txt 逐个执行算子调优。
+# 使用打印的 RUN_DIR，按 state.json 的 selected_operator 执行对应 prompt.txt；跳过 DEFERRED。
 # 每个 request.json 已指定本轮候选、真实源码、shape/dtype、输出目录和指标配置。
 python3 plugins/ops/engine/model_hotspot.py finish --run /path/to/results/model_opt_ID
 ```
 
-`tune --run RUN_DIR` 可单独执行配置中的 `tune_command`。它串行处理尚未运行的任务，
-每个任务失败会写入报告并继续其余候选。`finish` 对已经结束的运行拒绝重复应用。
+`tune --run RUN_DIR` 可单独执行配置中的 `tune_command`。它仅处理本轮选定的算子，失败时记录并停止；其他候选延期。`finish` 对已经结束的运行拒绝重复应用。
 未完成或失败的运行要显式检查产物；默认新建运行目录，不静默续用旧结果。
 
 ## 命令适配
@@ -117,17 +118,20 @@ python3 /path/to/AgentLoop/plugins/ops/engine/training_benchmark.py \
 - `patch.resverified` 记录补丁目标版本的正确性验证；临时应用结果须与该版本逐字节一致。
 - `REACHED` 或 `BELOW` 均可采纳，但必须有真实单算子 latency 收益；带 waiver/advisory 的补丁不自动集成。
 
-每份补丁只允许修改当前候选对应的一个源文件。多个算子落在同文件时按顺序试应用，冲突的补丁
-标为 `REJECTED`，其余可继续；最终组合的训练精度由整网回归检查。调用前后检测源哈希，
+每份补丁只允许修改当前候选对应的一个源文件。每轮仅允许选定算子的一个补丁；最终训练精度由整网回归检查。调用前后检测源哈希，
 发现调优器直接改了模型仓或用户另有修改时停止，避免覆盖新的源码。
 
 ## 结果与失败处理
 
 `model_report.md` / `model_report.json` 包含候选处理状态、基线/优化后平均与中位 step、吞吐、
-实测加速比、loss 检查和补丁是否保留。整网指标只用于报告和退化验收，不作为新的优化目标。
-`max_step_regression_pct` 是可配置的测量抖动容忍度，默认 0；不是要求性能提升的百分比。
+实测加速比、loss 检查和补丁是否保留。整网指标是最终正收益验收门禁，不驱动新的外层寻优循环。
+`min_step_improvement_pct` 默认 1.0，要求平均 Step Time 至少降低该百分比、中位 Step Time 有正改善且 loss 通过。无正收益或不足阈值时回滚。`max_step_regression_pct` 保留兼容，不能绕过正收益门禁。单次回归仅为初筛，稳定性须多次复测。
 
 状态为 `COMPLETED`、`NO_CHANGES`、`ROLLED_BACK` 或 `FAILED`。命令异常/超时会终止其进程组；
 整网验收失败会还原本轮触及的源文件并保留 `original/`、命令日志和实测结果。
 强制断电或 SIGKILL 无法运行清理：`state.json` 的 `APPLYING/REGRESSION` 和 `original/` 用于人工恢复，
 不要直接重复执行 finish。模型源码之外的训练产物由各启动器管理。
+
+## 选择后续任务
+
+训练配置可用 `target_operator` 指定精确候选名，融合使用 `operator_routes.json` 中的完整 name。未指定时选择首个可自动调优的 Triton 候选，其余标记 DEFERRED。生成与融合需单独集成回归。详见[派发与验收边界](../../../../../docs/operator-engine.md)。下一次对照使用当前保留配置，始终核对原始精度基线。

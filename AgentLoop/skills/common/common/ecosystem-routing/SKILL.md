@@ -22,6 +22,10 @@ tags:
 repo（社区代码仓） → plugin（AgentLoop 插件） → agent → skill
 ```
 
+## 项目级整网优化入口
+
+明确要求 AgentLoop 训练调优、推理 V3 或训推联合优化时，优先读取 [agentloop-opt](../../../agentloop-opt/SKILL.md)。仅安装单端时，直接用 `agentloop-train-opt` 或 `agentloop-infer-opt`。这些入口由项目级 `init.sh` 注册。单独部署、压测、文档生成等需求继续按下表匹配。
+
 ## 触发场景速查（命中任一类即执行本 skill 路由）
 
 - 用户提到社区仓/模型名但没指明 skill：Megatron、vLLM、vllm-ascend、torch-npu、

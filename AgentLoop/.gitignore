@@ -35,4 +35,11 @@ node_modules/
 
 # 本地 vendor 拷贝产物（cannbot 安装器同步生成，不入库）
 .vendor_src/
-skills/ops-skills/vendored-triton-op/
+skills/ops-skills/vendored-triton-op/*
+!skills/ops-skills/vendored-triton-op/README.md
+!skills/ops-skills/vendored-triton-op/render_session.py
+__pycache__/
+.agents/skills/
+.claude/skills/
+.trae/skills/
+.opencode/skills/
