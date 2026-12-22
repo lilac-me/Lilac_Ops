@@ -73,7 +73,15 @@ def pass_guards(report):
     require(all(type(x) is bool for x in guards.values()), "each guard must be boolean")
     return all(guards.values())
 
-def verify_candidate(evidence, candidate_sha, contract_sha, incumbent_sha):
+def verify_candidate(evidence, candidate_sha, contract_sha, incumbent_sha, *, intermediate=False):
+    if "branch" in evidence:
+        branch = evidence["branch"]
+        for flag in ("cleanup_passed", "resources_passed", "workload_passed", "slo_passed"):
+            require(branch.get(flag) is True, f"exploration failed: {flag}")
+        if not intermediate:
+            require(type(branch.get("index")) is int and branch["index"] >= 2
+                    and branch["index"] == branch.get("count") and "stop_reason" not in branch,
+                    "intermediate exploration result cannot enter acceptance")
     require(evidence.get("candidate_sha256") == candidate_sha, "candidate digest mismatch")
     require(evidence.get("contract_sha256") == contract_sha, "contract mismatch")
     require(evidence.get("parent_sha256") == incumbent_sha, "stale candidate parent")

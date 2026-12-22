@@ -8,7 +8,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from serial_acceptance import atomic, load, sha, transition
+from serial_acceptance import atomic, check_evidence, immutable, load, sha, transition
 
 
 def measurement(name, faster):
@@ -33,7 +33,7 @@ def adapter(job):
     if stage in ("propose", "compile"):
         time.sleep(0.04)
         atomic(Path(stage + ".json"), {"synthetic": True, "task": job["task"]})
-    elif stage == "verify":
+    elif stage in ("verify", "explore"):
         if mode == "missing":
             return
         if mode == "barrier":
@@ -48,12 +48,37 @@ def adapter(job):
         time.sleep(0.10)
         parent = job["parent"]["sha256"]
         path = Path("candidate.json")
-        atomic(path, {"synthetic": True, "task": job["task"], "parent": parent})
+        manifest = {"synthetic": True, "task": job["task"], "parent": parent}
+        extra = {}
+        if stage == "explore":
+            data = job["branch"]
+            previous = check_evidence(data["input"])
+            index = data["index"]
+            manifest["changes"] = previous.get("changes", []) + [data["change"]]
+            branch = {k: data[k] for k in ("id", "index", "count", "input_sha256")}
+            branch.update(rate=7 if index == 1 else 10, resources_passed=True,
+                          workload_passed=True, cleanup_passed=True, slo_passed=True)
+            if index > 1:
+                last = check_evidence(data["previous_verification"])
+                assert last["candidate_sha256"] == data["input_sha256"]
+            if mode == "stop":
+                branch["stop_reason"] = "No additional HBM available"
+            if mode == "replay":
+                branch["input_sha256"] = "wrong"
+            if mode == "dirty":
+                branch["cleanup_passed"] = False
+            if mode == "unsafe":
+                branch["resources_passed"] = False
+            if job["changes_execution_shape"] and mode != "no_shape":
+                atomic(Path("shape.json"), {"synthetic": True, "step": index})
+                branch["shape_evidence"] = immutable("shape.json")
+            extra["branch"] = branch
+        atomic(path, manifest)
         atomic(Path("verification.json"), dict(
             parent_sha256="wrong" if mode == "bad_parent" else parent,
             contract_sha256=job["contract"]["sha256"], candidate_sha256=sha(path),
             original_verifier_passed=True, original_benchmark_passed=True,
-            integration_correctness_passed=True, runtime_mode_verified=True,
+            integration_correctness_passed=mode != "step_drift", runtime_mode_verified=True, **extra,
             verifier_artifacts=["synthetic"], benchmark_artifacts=["synthetic"]))
     elif stage == "rollback":
         if mode == "bad_rollback":
@@ -79,7 +104,9 @@ def adapter(job):
                 pairs.append(pair)
             if mode == "duplicate":
                 pairs[1] = pairs[0]
-            atomic(Path("pairs.json"), dict(binding, pairs=pairs, whole_model_correctness_passed=True))
+            baseline = "not-incumbent" if mode == "wrong_baseline" else job["parent"]["sha256"]
+            atomic(Path("pairs.json"), dict(binding, pairs=pairs, baseline_sha256=baseline,
+                                             whole_model_correctness_passed=True))
         else:
             raise ValueError(stage)
 
@@ -93,7 +120,7 @@ def prepare(root, domains, slots=2):
         "requests": 2, "input_tokens": 20, "output_tokens": 8, "max_latency_ms": {"ttft_p99_ms": 25}}})
     transition(root / "ledger", "init", contract=contract, baseline=base)
     command = [sys.executable, str(Path(__file__).resolve()), "--adapter"]
-    stages = ("propose", "compile", "verify", "probe", "measure", "rollback")
+    stages = ("propose", "compile", "verify", "explore", "probe", "measure", "rollback")
     config = dict(initial_workers=6, max_workers=12, max_llm_concurrency=8,
                   max_compile_concurrency=2, timeout_seconds=10, backlog_limit=4,
                   lock_dir=str(root / "leases"), slots=[f"sim{i}" for i in range(slots)],
@@ -101,8 +128,10 @@ def prepare(root, domains, slots=2):
     plan = dict(contract_sha256=sha(contract), parent_sha256=sha(base), tasks=[])
     for i, domain in enumerate(domains):
         request = root / f"request{i}.json"
-        atomic(request, {"synthetic": True, "route": {"action": "generate_fused",
-                                                      "plugin": "triton-op-generator"}})
+        data = {"synthetic": True}
+        if domain == "kernel":
+            data["route"] = {"action": "generate_fused", "plugin": "triton-op-generator"}
+        atomic(request, data)
         plan["tasks"].append(dict(task=f"task_{i:03}", target=f"synthetic-{i}",
                                   request=str(request), domain=domain, changes_execution_shape=False))
     return config, plan

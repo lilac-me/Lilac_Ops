@@ -2,13 +2,13 @@
 
 本目录只处理 **vLLM-Ascend 推理整网优化**。唯一入口是 [agentloop-infer-opt](skills/agentloop-infer-opt/SKILL.md)，系统配置探索见 [agentloop-infer-system-opt](skills/inference-model-skills/system-optimization/agentloop-infer-system-opt/SKILL.md)，决策与验收遵循 [优化原则](skills/agentloop-optimization-principles/SKILL.md) 及 [V3 动态调度](docs/v3-adaptive-pool.md)。
 
-## V3 执行顺序
+## V3 决策与验收
 
 1. **确定配置并建基线**：固定模型/精度、真实负载、实际资源与拓扑、SLO；无 profiler 的 AISBench 基线。
-2. **先系统后算子**：先在用户资源约束内探索 TP/EP/DP/PP；用真实服务验证可行性、资源和端到端表现；再检查 Graph Capture/Replay、eager 回退、多流空泡与 HCCL Overlap。必要时调用**实际安装并核实版本**的 CANNBot `model-infer-parallel-analysis/impl`、`model-infer-graph-mode`、`model-infer-multi-stream` 和 `model-infer-perf-breakdown` 原子能力。不能嵌套第二个全局 SOTA workflow，也不能把尚未安装/验证的上游能力称为已执行。
+2. **主动审视基线。** 用户锁定的约束不变，已有切分、图、多流、调度等配置可以质疑。依据实测选择方向与顺序，可以直接试局部改动，也可以考虑减少切分或关闭多余特性。必要时调用**实际安装并核实版本**的 CANNBot `model-infer-parallel-analysis/impl`、`model-infer-graph-mode`、`model-infer-multi-stream` 和 `model-infer-perf-breakdown` 原子能力。不能嵌套第二个全局 SOTA workflow，也不能把尚未安装/验证的上游能力称为已执行。
 3. **冻结真实执行形态**：选定当前系统配置后收集 prefill/decode/mixed 的调度证据、各 rank/shape/dtype/layout/调用次数和 source-map；按证据和授权预算挑选独立任务，各领域都可有多个 Worker，不设固定 Top-K。缺证据则只选已可执行者，不凑数。
-4. **多 DeepSeek/CANNBot Worker 并行探索**：用 adaptive_pool.py 按领域、队列积压和设备空闲调整并发。每个 Worker 一个候选、独立目录/会话。算子使用原版 `triton-op-generator` 或 `tilelang2ascendc-ops-generator`；原版 Verify 全量精度通过后才能 Benchmark。启动 Worker 不等于取得精度/性能收益。GPU/NPU 资源槽须由实际 wrapper/调度器强制隔离；没有硬隔离就串行测量，避免压测互扰。
-5. **独立验证，串行整网验收**：所有候选先独立验证。`serial_acceptance.py` 只管理状态/凭据；唯一整网 Writer 逐个接入当前 incumbent 并用同配置 AISBench 对照：精度、主指标和保护指标全过且收益超过实测波动才 ACCEPT；否则恢复 incumbent，局部有效者另存，不进入默认组合。失败回滚确认后才开始下一个候选。接受后其他候选需基于最新版本检查兼容性/重新验证；不要求无条件重新生成。
+4. **多 DeepSeek/CANNBot Worker 并行探索**：用 adaptive_pool.py 按领域、队列积压和设备空闲调整并发。每个 Worker 一个假设、独立目录/会话。有关联的变更可走[多步探索](docs/v3-adaptive-pool.md#多步探索)。允许中间性能回退，精度、工作量、资源与硬性 SLO 不放宽，只有最终组合能进入正式验收。算子使用原版 `triton-op-generator` 或 `tilelang2ascendc-ops-generator`；原版 Verify 全量精度通过后才能 Benchmark。启动 Worker 不等于取得精度/性能收益。GPU/NPU 资源槽须由实际 wrapper/调度器强制隔离；没有硬隔离就串行测量，避免压测互扰。
+5. **独立验证，串行整网验收**：所有候选先独立验证。`serial_acceptance.py` 只管理状态/凭据；唯一整网 Writer 逐个接入当前 incumbent 按冻结负载与验收协议做 AISBench 对照：精度、主指标和保护指标全过且收益超过实测波动才 ACCEPT；否则恢复 incumbent，局部有效者另存，不进入默认组合。失败回滚确认后才开始下一个候选。接受后其他候选需基于最新版本检查兼容性/重新验证；不要求无条件重新生成。
 6. **更新热点与收尾**：记录原版/候选证据、逐次增量与最终相对初始基线的实测收益；达到用户边界后归档、清理当前实验，不无限扩展。
 
 ## 当前代码边界

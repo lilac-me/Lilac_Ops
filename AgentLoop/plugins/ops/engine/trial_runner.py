@@ -41,13 +41,72 @@ def invoke(argv, stage, job, slots, timeout):
     return root
 
 
-def verify_output(root, job):
+def verify_output(root, job, *, intermediate=False):
     candidate = immutable(root / "candidate.json")
     receipt = immutable(root / "verification.json")
     verify_candidate(check_evidence(receipt), candidate["sha256"],
-                     job["contract"]["sha256"], job["parent"]["sha256"])
+                     job["contract"]["sha256"], job["parent"]["sha256"], intermediate=intermediate)
     require(candidate["sha256"] != job["parent"]["sha256"], "unchanged candidate")
     return dict(candidate=candidate, verification=receipt)
+
+
+def check_trail(trail):
+    for step in trail["steps"]:
+        check_evidence(step["candidate"])
+        receipt = check_evidence(step["verification"])["branch"]
+        if "shape_evidence" in receipt:
+            check_evidence(receipt["shape_evidence"])
+
+
+def verify_exploration(job, call):
+    """Keep prefixes private. Every step builds a cumulative manifest from its input."""
+    plan = job["exploration"]
+    steps = plan["steps"]
+    branch_id = uuid.uuid4().hex
+    log = Path(job["workspace"]) / f"exploration-{branch_id}.json"
+    trail = dict(id=branch_id, parent=job["parent"], contract=job["contract"],
+                 hypothesis=plan["hypothesis"], steps=[])
+    previous = job["parent"]
+    seen = {previous["sha256"]}
+    # Never pass a superseded candidate as input when the incumbent advances.
+    base = {k: v for k, v in job.items() if k not in ("candidate", "verification", "trail")}
+    for index, change in enumerate(steps, 1):
+        check_evidence(previous)
+        binding = dict(id=branch_id, index=index, count=len(steps), input_sha256=previous["sha256"])
+        branch = dict(binding, change=change, input=previous)
+        if trail["steps"]:
+            branch["previous_verification"] = trail["steps"][-1]["verification"]
+            check_evidence(branch["previous_verification"])
+        try:
+            root = call(dict(base, branch=branch))
+            receipt = load(root / "verification.json")["branch"]
+            require(all(receipt.get(k) == v and type(receipt[k]) is type(v)
+                        for k, v in binding.items()), "wrong exploration step")
+            require(receipt.get("cleanup_passed") is True, "isolated service cleanup unconfirmed")
+        except Exception as exc:
+            raise Quarantine(f"cannot confirm branch cleanup at {branch_id}/{index}") from exc
+        refs = verify_output(root, job, intermediate=index < len(steps))
+        require(check_evidence(refs["verification"])["branch"] == receipt, "receipt changed")
+        require(refs["candidate"]["sha256"] not in seen, "repeated branch state")
+        rate = receipt["rate"]
+        require(type(rate) in (int, float) and math.isfinite(rate) and rate > 0,
+                "invalid exploration rate")
+        if job["changes_execution_shape"]:
+            require(check_evidence(receipt["shape_evidence"]), "missing execution shape evidence")
+        # Only the final paired comparison against the incumbent can advance the ledger.
+        trail["steps"].append(dict(change=change, rate=rate, **refs))
+        if "stop_reason" in receipt:
+            reason = receipt["stop_reason"]
+            require(isinstance(reason, str) and reason.strip(), "empty stop reason")
+            trail["stop_reason"] = reason
+            atomic(log, trail)
+            check_trail(trail)
+            return dict(trail=immutable(log), stop_reason=reason)
+        atomic(log, trail)
+        previous = refs["candidate"]
+        seen.add(previous["sha256"])
+    check_trail(trail)
+    return dict(refs, trail=immutable(log))
 
 
 def check_probe(probe, job):
@@ -83,6 +142,9 @@ def comparison(root, job, binding):
     require(results["acceptance_id"] == job["acceptance_id"], "stale AISBench run")
     require(results["deployed_candidate_sha256"] == job["candidate"]["sha256"],
             "deployment mismatch")
+    if "exploration" in job:
+        require(results.get("baseline_sha256") == binding["baseline_sha256"],
+                "compare the full branch with the incumbent")
     pairs = results["pairs"]
     require(len(pairs) == spec.get("pairs", 3) >= 3, "incomplete pairs")
     guards = {"workload": True}
@@ -141,6 +203,10 @@ def integrate(ledger, job, call):
             root = call("measure", job)
             report = comparison(root, job, binding)
             check_evidence(probe_ref)
+            if "trail" in job:
+                trail = check_evidence(job["trail"])
+                check_trail(trail)
+                report["trail"] = job["trail"]
             report["probe"] = probe_ref
             path = workspace / "comparison.json"
             atomic(path, report)

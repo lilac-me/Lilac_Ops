@@ -13,12 +13,14 @@ import time
 
 from dispatch_operator_tasks import ACTIONS, PLUGINS
 from serial_acceptance import atomic, check_evidence, immutable, load, require, transition
-from trial_runner import Quarantine, integrate, invoke, verify_output
+from trial_runner import Quarantine, integrate, invoke, verify_exploration, verify_output
 
 
-DOMAINS = {"kernel", "graph", "communication", "scheduler", "host", "memory",
-           "spec_decode", "parallel", "multi_stream"}
 IDENTIFIER = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*")
+
+
+def full_pool(job):
+    return job["domain"] != "kernel" or "exploration" in job
 
 
 def positive(n):
@@ -50,6 +52,8 @@ def validate(config, plan, state):
                  "max_compile_concurrency", "timeout_seconds", "backlog_limit"):
         require(positive(config[name]), f"invalid {name}")
     require(config["initial_workers"] <= config["max_workers"], "initial exceeds max")
+    require(config.get("proposal_order", "adaptive") in ("adaptive", "listed"),
+            "invalid proposal_order")
     slots = config["slots"]
     require(isinstance(slots, list) and slots and len(slots) == len(set(slots))
             and all(IDENTIFIER.fullmatch(x) for x in slots), "expected distinct slots")
@@ -62,7 +66,7 @@ def validate(config, plan, state):
     jobs = []
     for item in plan["tasks"]:
         require(not set(item).intersection({"propose", "compile", "verification", "candidate",
-                                            "acceptance_id", "rollback", "workspace"}),
+                                            "acceptance_id", "rollback", "workspace", "branch", "trail"}),
                 "reserved task field")
         name, domain, target = item["task"], item["domain"], item["target"]
         require(IDENTIFIER.fullmatch(name) and name not in ids, "duplicate or invalid task")
@@ -70,9 +74,20 @@ def validate(config, plan, state):
                 "duplicate or missing optimization target")
         ids.add(name)
         targets.add(target)
-        require(domain in DOMAINS, "unknown domain")
+        require(IDENTIFIER.fullmatch(domain) and domain in config["commands"],
+                "domain needs an explicitly configured adapter")
+        if "exploration" in item:
+            spec_branch = item["exploration"]
+            require(isinstance(spec_branch, dict) and isinstance(spec_branch.get("hypothesis"), str)
+                    and spec_branch["hypothesis"].strip(), "missing exploration hypothesis")
+            steps = spec_branch.get("steps")
+            require(isinstance(steps, list) and len(steps) >= 2
+                    and all(isinstance(step, str) and step.strip() for step in steps),
+                    "exploration needs at least two changes")
         argv = config["commands"][domain]
-        for stage in ("propose", "verify", "probe", "measure", "rollback", "compile"):
+        verify_stage = "explore" if "exploration" in item else "verify"
+        require(verify_stage in argv, f"configure {verify_stage} for {domain}")
+        for stage in ("propose", verify_stage, "probe", "measure", "rollback", "compile"):
             if stage == "compile" and stage not in argv:
                 continue
             args = argv[stage]
@@ -84,8 +99,11 @@ def validate(config, plan, state):
         ref = immutable(item["request"])
         request = check_evidence(ref)
         require(isinstance(request, dict) and request, "missing reviewed request")
+        route = request.get("route")
+        if isinstance(route, dict) and route.get("plugin") in PLUGINS:
+            require(domain == "kernel", "route operator requests through kernel verification")
         if domain == "kernel":
-            route = request["route"]
+            require(isinstance(route, dict), "missing operator route")
             require(route.get("plugin") in PLUGINS and route.get("action") in ACTIONS,
                     "kernel task needs a routable CANNBot request")
         require(type(item["changes_execution_shape"]) is bool, "declare shape invalidation")
@@ -128,7 +146,7 @@ class Pool:
         self.todo = list(jobs)
         self.compiles, self.ready, self.verified = [], [], []
         self.running, self.results = {}, {}
-        self.history = {domain: deque(maxlen=6) for domain in DOMAINS}
+        self.history = {job["domain"]: deque(maxlen=6) for job in jobs}
         self.peak = Counter()
         self.stop = None
         self.started = time.monotonic()
@@ -147,7 +165,10 @@ class Pool:
         return invoke(argv, stage, job, slots, self.cfg["timeout_seconds"])
 
     def launch(self, stage, job, slots):
-        if stage == "integrate":
+        if stage == "verify" and "exploration" in job:
+            future = self.executor.submit(verify_exploration, job,
+                                          lambda j: self.call("explore", j, slots))
+        elif stage == "integrate":
             future = self.executor.submit(integrate, self.ledger, job,
                                           lambda s, j: self.call(s, j, slots))
         else:
@@ -159,6 +180,8 @@ class Pool:
                    parent=job["parent"]["sha256"])
 
     def select(self):
+        if self.cfg.get("proposal_order") == "listed":
+            return self.todo.pop(0)
         # Balance profile priority, smoothed recent success and in-flight work.
         loads = Counter(j["domain"] for _, j, _ in self.running.values())
         loads.update(j["domain"] for j in self.ready + self.compiles + self.verified)
@@ -190,7 +213,7 @@ class Pool:
                 now = time.monotonic()
                 job = min(self.ready, key=lambda j: j.get("verify_seconds", 60)
                           - (now - j["ready_at"]))
-                if job["domain"] != "kernel" and occupied:
+                if full_pool(job) and occupied:
                     break
                 self.ready.remove(job)
                 used = self.start_verify(job, free)
@@ -212,7 +235,7 @@ class Pool:
             counts["propose"] += 1
 
     def start_verify(self, job, free):
-        slots = free[:1] if job["domain"] == "kernel" else self.slots
+        slots = self.slots if full_pool(job) else free[:1]
         job["parent"] = self.state["incumbent"]
         self.launch("verify", job, slots)
         return slots
@@ -236,10 +259,16 @@ class Pool:
                 if decision == "ACCEPT" and job["changes_execution_shape"]:
                     self.stop = "REPROFILE_REQUIRED"
             elif stage == "verify":
-                refs = verify_output(output, job)
+                refs = output if "exploration" in job else verify_output(output, job)
+                if "trail" in refs:
+                    self.event("explored", task=name, trail=refs["trail"])
+                if "stop_reason" in refs:
+                    self.results[name] = "STOPPED"
+                    self.event("stopped", task=name, reason=refs["stop_reason"])
+                    return
                 action = "revalidate" if "verification" in job else "enqueue"
                 self.state = transition(self.ledger, action, task=name,
-                                        **{k: v["path"] for k, v in refs.items()})
+                                        **{k: refs[k]["path"] for k in ("candidate", "verification")})
                 job.update(refs)
                 self.event(action, task=name)
                 if action == "revalidate":

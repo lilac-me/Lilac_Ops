@@ -20,7 +20,7 @@ python3 -m unittest discover -s "$ENGINE/tests"
 ## 实机入口
 
 1. 在当前 V3 分支安装。沿用 [CANNBot 双插件初始化](v2-system-first.md#初始化cannbot-两次-initsh--agentloop-一次-initsh) 的前两步。第三步用当前 checkout 的 `bash init.sh project codex /path/to/vllm-ascend`。如已有 V2 链接，优先在原 checkout 切换分支，或使用新的目标项目。init 不覆盖不同路径的已有 Skill。
-2. 先核对拓扑、模型、精度、环境和授权范围，冻结真实工作负载与验收指标。先收敛切分，再生成算子任务。核实本机 DeepSeek、CANNBot、隔离部署和 AISBench 的实际命令。只提供 V2 一体式 CLI 时继续用 [原版批调度入口](v2-system-first.md)，整段 CLI 占用独立槽。不可把需要上卡的 CLI 作为无设备提案命令。
+2. 先核对拓扑、模型、精度、环境和授权范围，冻结真实工作负载与验收指标。已有配置作为实测起点。按瓶颈选择方向，算子任务使用当前真实 Shape。核实本机 DeepSeek、CANNBot、隔离部署和 AISBench 的实际命令。只提供 V2 一体式 CLI 时继续用 [原版批调度入口](v2-system-first.md)，整段 CLI 占用独立槽。不可把需要上卡的 CLI 作为无设备提案命令。
 3. 在隔离目录建立账本。初始 manifest 要能还原真实服务，主指标、请求、输入输出量和 SLO 取自同一组基线。仅首次执行 init。运行前核对 dry-run，移除该选项才执行适配器。dry-run 校验计划、资源和文件，无法验证适配器、服务或设备可用性。
 
 ```bash
@@ -47,7 +47,7 @@ python3 "$ENGINE/adaptive_pool.py" --ledger "$ROOT/ledger" \
 }
 ```
 
-`config.json` 用已授权的并发上限。例中仅提供 kernel 域，按实际任务添加其他域的命令映射。路径须替换为本机可信适配器，仓库没有预设私有 CLI 参数。命令为 argv 数组，不经过 shell。凭据通过环境或平台密钥管理传入，不写入计划。每个命令可使用同一入口按 stage 分流。
+`config.json` 用已授权的并发上限。例中仅提供 kernel 域，按实际任务添加其他域的命令映射。可添加有适配器的系统领域，统一使用全组验证。CANNBot 算子请求仍走 kernel。路径须替换为本机可信适配器，仓库没有预设私有 CLI 参数。命令为 argv 数组，不经过 shell。凭据通过环境或平台密钥管理传入，不写入计划。每个命令可使用同一入口按 stage 分流。
 
 ```json
 {
@@ -68,7 +68,7 @@ python3 "$ENGINE/adaptive_pool.py" --ledger "$ROOT/ledger" \
 }
 ```
 
-`plan.json` 的 parent_sha256 和 contract_sha256 分别取 status 中 incumbent.sha256 和 contract.sha256。一个 task 对应一个明确的变更，target 用同一命名规则标识冲突点。一次提交多个对象即可。kernel request 沿用 infer_profile_analyze.py 的真实 request.json。系统任务的 request 是专项适配器读取的非空 JSON，应提供目标源码、证据路径、可改变量、回退方案和约束。
+`plan.json` 的 parent_sha256 和 contract_sha256 分别取 status 中 incumbent.sha256 和 contract.sha256。一个 task 对应一个可验证的假设，target 用同一命名规则标识冲突点。一次提交多个对象即可。kernel request 沿用 infer_profile_analyze.py 的真实 request.json。系统任务的 request 是专项适配器读取的非空 JSON，应提供目标源码、证据路径、可改变量、回退方案和约束。
 
 ```json
 {
@@ -91,10 +91,36 @@ python3 "$ENGINE/adaptive_pool.py" --ledger "$ROOT/ledger" \
 | memory / spec_decode | KV 水位、显存生命周期或 Draft/Verify 耗时、接受率 |
 | kernel | 原版 CANNBot 路由、真实 Shape、dtype、输入、reference 和调用模式 |
 
+## 多步探索
+
+如果一个改动释放的资源要到下一步才产生收益，可以把相关步骤放进同一个任务。比如峰值显存限制了降低 TP 的尝试，可以先缩减低频图档释放图池空间，再减少切分并重建图。第一步可能带来 eager 回退。用真实负载观察未掩盖通信、KV 容量、图命中、吞吐和尾延迟，判断整组改动是否值得保留。独立改动仍然可以单测。
+
+下面是 plan.json 中一个可选任务。由 Agent 根据证据提出假设，按预算列出本次步骤。这里的两个步骤只用于说明调用方式。
+
+```json
+{
+  "task": "wave02_sharding", "domain": "parallel", "target": "decode.tp_graph",
+  "request": "/absolute/path/to/sharding.json", "changes_execution_shape": true,
+  "exploration": {
+    "hypothesis": "减少图池占用后能否用更小的 TP 降低未掩盖通信",
+    "steps": ["缩减低频图档，保留正确的回退路径", "切换至 TP4×DP2 并按实测 Shape 重建图"]
+  }
+}
+```
+
+- 一个分支代表一次隔离实验，复用提案和可选编译。为该域在 commands 配置可信的 `explore` 命令。对带 exploration 的任务，它代替普通 verify，每步调用一次，并在整个分支验证期间独占设备组。适配器负责隔离工作树和服务、重新构建与清理，不可改写保留版本。单步任务仍走原有 verify。
+- 每步 job.parent 指向最新保留版本。job.branch 含 id、index（从 1 开始）、count、change、input 和 input_sha256。首步 input 是 parent，后续 input 是上一步的累计 candidate.json 文件引用，previous_verification 提供该步验证结果与测量依据。每步产出**可独立恢复的累计 manifest**，同时执行原版验证并按 verify 契约生成 verification.json。其 parent_sha256 始终绑定当前保留版本。若涉及算子，按新 Shape 和后端重新核实原版 Verify/Benchmark。
+- 在 verification.json 增加 branch 对象，原样返回 id、index、count、input_sha256，另给出布尔值 cleanup_passed、resources_passed、workload_passed、slo_passed 和实测正向速率 rate（延迟取倒数）。声明 changes_execution_shape 时另附 shape_evidence，引用该步测到的非空 JSON，含绝对 path 与 sha256。记录原始证据。验证器和性能工具需真实执行且通过，允许中间速率低于保留版。任何硬约束失败都停止分支，无法确认清理或步骤身份时隔离设备。
+- 如果实测已经否定了假设，例如图池缩减后仍没有足够显存，Agent 可在通过检查的中间步骤返回非空 branch.stop_reason。调度器标记 STOPPED 并保存原因，不再执行余下步骤，不进入验收。它不表示性能收益。
+- 中间产物只供下一步使用。每步结果写入任务目录的 exploration-*.json。只有最终组合进入原有 probe、measure 与单 Writer 决策。多步任务的 pairs.json 必须额外提供实测 baseline_sha256，等于 job.parent.sha256。严禁用较慢的中间态作分母。未通过就恢复原保留版。父版本改变时重建整条验证链，禁止复用上轮步骤凭据。
+- 每步耗时受单条命令超时约束。按用户预算控制分支长度。执行策略由适配器根据真实能力选择，支持时可热更新，图变更检查重捕和 Replay，拓扑变化走隔离重启。调度器不直接实现 vLLM 热替换。
+
+在 AgentLoop 目录运行 `python3 -m unittest discover -s plugins/ops/engine/tests -p 'test_exploration.py' -v`，可离线验证中间退化、最终反超、错误对照、失败恢复和隔离。模拟速率只用于检查决策逻辑。
+
 ## 调度和证据
 
-- 并发提案上限取 max_workers 与 max_llm_concurrency 的较小值。设备有余量且无排队工作时按完成事件或 5 秒检查增加并发，积压达到 backlog_limit 时减半并暂停新提案。不会杀掉在途会话。请求优先级结合本轮同领域最近 6 次结果和在途数分配，priority 默认 1。verify_seconds 默认 60，验证优先级使用预计秒数减已等待秒数。每轮只消费计划内任务。时间预算还需由外层根据剩余时间分批控制，timeout_seconds 是单条命令超时。
-- propose 和可选 compile 无设备。kernel verify 占单槽，系统 verify 和整网接入到恢复独占全部槽。整网待验收时先排空在途设备任务。无设备隔离时只声明一个代表整个资源组的槽。租约是逻辑标识，wrapper 必须落实设备可见性、工作树隔离、服务排空与清理。整网服务常驻占用的卡不能同时给单测。V3 本地控制器在同一 lock_dir 按槽名互斥，跨机器须接入外部资源管理器。
+- 并发提案上限取 max_workers 与 max_llm_concurrency 的较小值。设备有余量且无排队工作时按完成事件或 5 秒检查增加并发，积压达到 backlog_limit 时减半并暂停新提案。不会杀掉在途会话。默认 proposal_order 为 adaptive，结合 priority（默认 1）、本轮同领域最近 6 次结果和在途数分配。配置 proposal_order 为 listed 时尊重 Agent 的提案启动顺序，设备队列仍独立调度。verify_seconds 默认 60，验证优先级使用预计秒数减已等待秒数。每轮只消费计划内任务。时间预算还需由外层根据剩余时间分批控制，timeout_seconds 是单条命令超时。
+- propose 和可选 compile 无设备。普通 kernel verify 占单槽，系统 verify 和整网接入到恢复独占全部槽。整网待验收时先排空在途设备任务。无设备隔离时只声明一个代表整个资源组的槽。租约是逻辑标识，wrapper 必须落实设备可见性、工作树隔离、服务排空与清理。整网服务常驻占用的卡不能同时给单测。V3 本地控制器在同一 lock_dir 按槽名互斥，跨机器须接入外部资源管理器。
 - 每条命令最后追加绝对 job.json 路径，当前目录是独立尝试目录。输入含 task、domain、stage、target、workspace、slots、request、contract、proposal_parent 和当前 parent。文件引用均为 path 与 sha256。环境中 AGENTLOOP_RESOURCE_SLOTS 是 JSON 数组，单槽另传 AGENTLOOP_RESOURCE_SLOT。由可信 wrapper 隔离只读基线、模型、测试器、Golden 与账本。每个会话落在独立 workspace，避免后台进程脱离进程组。
 - 各适配器在当前目录产出以下文件。外部命令必须在阶段完成后退出，服务生命周期可交由独立服务管理器负责。退出码 0 只允许进入产物检查。
 
