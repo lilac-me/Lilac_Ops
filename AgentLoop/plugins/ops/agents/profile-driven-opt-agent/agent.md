@@ -14,7 +14,6 @@ skills:
   - triton-op-source-assembler
   - profile-driven-triton-opt
 user-invocable: true
-author: mindspeed-agent
 ---
 
 # Profile 驱动 Triton 算子自动调优 Agent（profile-driven-opt-agent）

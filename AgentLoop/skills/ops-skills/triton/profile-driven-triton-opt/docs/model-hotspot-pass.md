@@ -64,7 +64,7 @@ python3 plugins/ops/engine/model_hotspot.py finish --run /path/to/results/model_
 | `AGENTLOOP_METRICS_PATH` | 当前整网测量 JSON 的输出路径 |
 | `AGENTLOOP_WORKLOAD_ID` | 固定工作负载配置的 SHA-256 |
 
-这些变量不会自动开启或关闭 MindSpeed 的 profiler。`profile_command` 必须把训练框架的
+这些变量不会自动开启或关闭 训练框架的 profiler。`profile_command` 必须把训练框架的
 实际采集开关、输出目录和 schedule 配好，运行成功后在指定目录留下 `kernel_details.csv`。
 `benchmark_command` 必须关闭该开关。运行环境不同的启动参数由模型自己的脚本适配，
 不使用面向 vLLM serving 的采集脚本来启动训练。
