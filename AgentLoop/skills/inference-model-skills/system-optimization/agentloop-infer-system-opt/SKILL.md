@@ -9,7 +9,7 @@ description: System-configuration exploration alongside operator optimization fo
 
 ## 按瓶颈选择实验
 
-以下方向可按需跳过、重排或扩展。发现通信开销，先考虑有没有必要让数据跨卡。怀疑切分过度时，可用相同卡数和请求对照 TP8 与 TP4×DP2，检查每个实例的权重副本、最忙 rank 的 HBM 峰值、KV 容量、GMM Shape、未掩盖通信和服务尾延迟。只有可行且未锁定时才试，不预判更小的 TP 一定更优。
+证据相当时遵循[默认优化路径](../../../agentloop-optimization-principles/SKILL.md#默认优化路径)。下列操作按需选用，可跳过、重排或扩展。发现通信开销，先考虑有没有必要让数据跨卡。怀疑切分过度时，可用相同卡数和请求对照 TP8 与 TP4×DP2，检查每个实例的权重副本、最忙 rank 的 HBM 峰值、KV 容量、GMM Shape、未掩盖通信和服务尾延迟。只有可行且未锁定时才试，不预判更小的 TP 一定更优。
 
 热更新是缩短验证耗时的可选手段。策略更新要确认实际生效，图内变更需核实重新捕获和 Replay 命中，通信组和权重分片变更通常需要重建服务。无对应能力时走隔离重启。
 

@@ -1,6 +1,6 @@
 # AgentLoop Inference Optimization V3
 
-面向 vLLM-Ascend 的多领域推理优化。沿用 [agentloop-infer-opt](skills/agentloop-infer-opt/SKILL.md) 单一入口与原版 CANNBot。由 Agent 根据实测质疑初始配置，选择值得验证的方向。可直接消除多余开销，也可在[隔离分支](docs/v3-adaptive-pool.md#多步探索)验证有依赖的多步改动。中间性能可退，最终组合仍须相对当前保留版取得明确收益。跨领域任务按优先级、在途数与近期接受情况分配会话，同时活跃的 Worker 数量可以超过设备数量。
+面向 vLLM-Ascend 的多领域推理优化。沿用 [agentloop-infer-opt](skills/agentloop-infer-opt/SKILL.md) 单一入口与原版 CANNBot。默认按[并行 → 下发 → 图 → 计算 → 通信 → PD → 池化 → 投机](skills/agentloop-optimization-principles/SKILL.md#默认优化路径)寻找机会。明确瓶颈可优先验证，反复无收益时[换方向或停止](docs/v3-adaptive-pool.md#默认路径与停止条件)。可直接消除多余开销，也可在[隔离分支](docs/v3-adaptive-pool.md#多步探索)验证有依赖的多步改动。中间性能可退，最终组合仍须相对当前保留版取得明确收益。跨领域任务按优先级、在途数与近期接受情况分配会话，同时活跃的 Worker 数量可以超过设备数量。
 
 ## 快速开始
 
@@ -12,7 +12,7 @@
 python3 plugins/ops/engine/tests/simulate_pool.py --demo "$(mktemp -d)/demo"
 ```
 
-- [adaptive_pool.py](plugins/ops/engine/adaptive_pool.py) 分开限制提案会话、离线编译和设备验证。任务可来自 kernel、graph、communication、scheduler、host、memory、parallel、multi_stream 和 spec_decode，也支持显式配置的其他系统方向。
+- [adaptive_pool.py](plugins/ops/engine/adaptive_pool.py) 分开限制提案会话、离线编译和设备验证。任务可来自 parallel、host、scheduler、graph、kernel、communication、multi_stream、pd、pooling、memory 和 spec_decode，也支持显式配置的其他系统方向。
 - [trial_runner.py](plugins/ops/engine/trial_runner.py) 在同一组设备上串行接入、检查命中和精度，校验配对 AISBench JSON/CSV，拒绝后调用恢复适配器。旧候选需按最新父版本重验，执行形态变化触发重采。
 - 真实服务、硬隔离、CANNBot 和 AISBench 需接入本机可信命令。只有一体式算子 CLI 时保留原有 dispatch_operator_batch.py 入口。未接入的领域不能宣称已执行。
 
@@ -33,7 +33,7 @@ codex
 
 在 Agent 中输入：
 
-> 使用 agentloop-infer-opt V3，在实际设备、API 和时间预算内自主选择优化方向。检查基线中能消除的通信、同步和冗余计算，必要时尝试有前置条件的组合，按瓶颈变化决定下一步和停止时机。先核对本机适配器和隔离条件，算子复用原版 CANNBot Verify/Benchmark。逐个接入当前保留版本，确认执行命中、精度、AISBench 增益及 SLO，失败则恢复并核验。变更执行形态时先重采，达到探索边界后收尾。
+> 使用 agentloop-infer-opt V3，在实际设备、API 和时间预算内按默认路径选点。有明确瓶颈时优先处理，停滞时复用同一账本换方向或停止。检查基线中能消除的通信、同步和冗余计算，必要时尝试有前置条件的组合，按瓶颈变化决定下一步和停止时机。先核对本机适配器和隔离条件，算子复用原版 CANNBot Verify/Benchmark。逐个接入当前保留版本，确认执行命中、精度、AISBench 增益及 SLO，失败则恢复并核验。变更执行形态时先重采，达到探索边界后收尾。
 
 Agent 负责按 Skill 编排内部脚本；用户无需手工拼接多个 Python 命令。实际启动参数、真实源码与 NPU 环境不能猜测。双插件仍需在相同 Agent 环境中提前按上游方式安装；init 仅提示项目本地依赖检测结果，不能验证 marketplace/global 安装或 NPU 可用性。现有 Triton 训练链路需要真实 latency Index.md（配置 latency_index）。当前生成/融合的自动集成与推理完整回归编排仍未闭合，不承诺一句话已能全自动完成所有优化。高级 Python 入口保留用于调试。
 

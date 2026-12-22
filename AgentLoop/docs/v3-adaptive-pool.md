@@ -85,11 +85,46 @@ python3 "$ENGINE/adaptive_pool.py" --ledger "$ROOT/ledger" \
 | 领域 | 主控需要给 Worker 的证据 |
 |---|---|
 | parallel | 物理拓扑、并行约束和可复现基线，执行形态变更必须标 true |
-| graph / multi_stream | ACLGraph 档位与回退，实际 Replay 或跨流依赖证据 |
-| communication | 跨 Rank 等待、HCCL 路径、消息大小、未掩盖区间 |
 | host / scheduler | 下发间隔、同步、请求队列、Batch 和抢占记录 |
-| memory / spec_decode | KV 水位、显存生命周期或 Draft/Verify 耗时、接受率 |
+| graph | ACLGraph 档位、回退与 Replay 命中证据 |
 | kernel | 原版 CANNBot 路由、真实 Shape、dtype、输入、reference 和调用模式 |
+| communication / multi_stream | 跨 Rank 等待、HCCL 路径、流依赖、未掩盖区间 |
+| pd / pd_disaggregation | 混部干扰、两阶段负载、KV 传输与排队时间 |
+| pooling / memory | KV 水位、复用距离、命中率、回收与搬运成本 |
+| spec_decode | 草稿和校验耗时、接受率、每轮有效输出量 |
+
+## 默认路径与停止条件
+
+默认 `proposal_order` 为 `roadmap`。按[优化原则](../skills/agentloop-optimization-principles/SKILL.md#默认优化路径)从已有证据生成计划。先考虑并行 → 下发 → 图 → 计算 → 通信 → PD → 池化 → 投机。表中同一行的领域共享复盘和暂停计数，调用命令仍按各自的 domain 配置。可以增加其他方向。调度器只消费计划内的任务，不自动生成任务或要求八项全跑。
+
+选择提案时优先考虑无需复盘的方向，再按 priority（默认 1）、本轮该领域最近 6 次验收或失败情况和在途数评分。同分时先选当前版本下还没有负结果的方向，再按默认顺序选择。例如 trace 表明解码频繁回退到 eager，可以提高 graph 的 priority 直接试验。热更新后用新 trace 判断需不需要回访。若显式选择 `adaptive` 则只按原有评分选提案，`listed` 则按计划顺序提案。去重、暂停和全局停止适用于三种模式。
+
+在 config.json 顶层按需加入以下字段。前三个数为可调的默认值，后两个仅示例，不设时没有相应的总量上限。所有值须为正整数，review_after 不得超过 suspend_after。根据用户预算提前收紧，提前预留验收和清理时间。
+
+```json
+{
+  "proposal_order": "roadmap",
+  "convergence": {
+    "review_after": 3,
+    "suspend_after": 5,
+    "stop_after": 20,
+    "max_trials": 100,
+    "max_wall_seconds": 28800
+  }
+}
+```
+
+| 触发条件 | 行为 |
+|---|---|
+| 同一方向累计 3 次负结果 | 加入 review。默认模式下，其他未进入复盘的方向优先提案和排队验证。 |
+| 同一方向累计 5 次负结果 | 暂停该方向，跳过的任务标记 DOMAIN_SUSPENDED。 |
+| 连续 20 个任务没有整网 ACCEPT | 返回 NO_PROGRESS，停止派发新阶段，归档剩余假设和局部成果。 |
+| 达到 max_trials | 新提案标记 TRIAL_LIMIT。已启动的任务仍可完成。 |
+| 首次启动至今达到 max_wall_seconds | 返回 WALL_CLOCK_LIMIT，停止派发新阶段。跨轮等待也计时。正在执行的阶段（含整条多步验证或整网接入与回滚）允许收尾，单条命令仍受 timeout_seconds 限制。 |
+
+- 同一实验跨轮复用 ledger。控制器维护 `search_progress.json`，每次启动提案扣一次总次数。一次多步探索按一个假设计数。ROLLBACK、RETAIN_LOCAL_ROLLBACK 和主动终止假设的 STOPPED 计入方向负结果。FAILED 和 ABORT 计入全局未采纳次数，修复工具后仍可重试。ACCEPT 更新保留版本，清零当前版本的负结果、去重记录和连续未采纳次数。总次数与起始时间保留。
+- 重复的负结果会标记 DUPLICATE。判断依据为 domain、target、request 内容（忽略顶层 output_dir）和 exploration，改任务名或调整优先级无效。使用稳定的 target 与新任务 ID。调度器不判断语义等价。重做已否定或暂停的点时，在 task 中加 `"revisit_evidence": "/absolute/path/to/new_trace_summary.json"`。提供非空 JSON 对象，说明哪项实测改变了原判断。按文件散列识别新证据，同一方向已用于负结果的证据无法再次解锁。主控负责核实证据的相关性，回访仍受全局预算限制。
+- 先用 `--dry-run` 看 stop、blocked 和 progress，不消耗预算。实跑后查看 result.json 的 tasks 与 progress。untried 仅列出当前版本还没有负结果的默认方向，可能包含不适用项。出现 REVIEW_REQUIRED 时检查被跳过的任务，按有效证据换方向或收尾。更换 run 目录不会清零账本。不要为了绕过限制重建 ledger。
 
 ## 多步探索
 
@@ -119,7 +154,7 @@ python3 "$ENGINE/adaptive_pool.py" --ledger "$ROOT/ledger" \
 
 ## 调度和证据
 
-- 并发提案上限取 max_workers 与 max_llm_concurrency 的较小值。设备有余量且无排队工作时按完成事件或 5 秒检查增加并发，积压达到 backlog_limit 时减半并暂停新提案。不会杀掉在途会话。默认 proposal_order 为 adaptive，结合 priority（默认 1）、本轮同领域最近 6 次结果和在途数分配。配置 proposal_order 为 listed 时尊重 Agent 的提案启动顺序，设备队列仍独立调度。verify_seconds 默认 60，验证优先级使用预计秒数减已等待秒数。每轮只消费计划内任务。时间预算还需由外层根据剩余时间分批控制，timeout_seconds 是单条命令超时。
+- 并发提案上限取 max_workers 与 max_llm_concurrency 的较小值。设备有余量且无排队工作时按完成事件或 5 秒检查增加并发，积压达到 backlog_limit 时减半并暂停新提案。不会杀掉在途会话。设备验证在同一复盘优先级内按预计秒数减已等待秒数排序，verify_seconds 默认 60。整网验收继续按已验证队列串行执行。
 - propose 和可选 compile 无设备。普通 kernel verify 占单槽，系统 verify 和整网接入到恢复独占全部槽。整网待验收时先排空在途设备任务。无设备隔离时只声明一个代表整个资源组的槽。租约是逻辑标识，wrapper 必须落实设备可见性、工作树隔离、服务排空与清理。整网服务常驻占用的卡不能同时给单测。V3 本地控制器在同一 lock_dir 按槽名互斥，跨机器须接入外部资源管理器。
 - 每条命令最后追加绝对 job.json 路径，当前目录是独立尝试目录。输入含 task、domain、stage、target、workspace、slots、request、contract、proposal_parent 和当前 parent。文件引用均为 path 与 sha256。环境中 AGENTLOOP_RESOURCE_SLOTS 是 JSON 数组，单槽另传 AGENTLOOP_RESOURCE_SLOT。由可信 wrapper 隔离只读基线、模型、测试器、Golden 与账本。每个会话落在独立 workspace，避免后台进程脱离进程组。
 - 各适配器在当前目录产出以下文件。外部命令必须在阶段完成后退出，服务生命周期可交由独立服务管理器负责。退出码 0 只允许进入产物检查。
@@ -151,4 +186,4 @@ pairs.json 的最小格式如下。每一对都要满足成功请求和 Token �
 
 查看 run 目录的 events.jsonl、result.json 和 ledger 中的 acceptance_state.json。只有 ACCEPT 才前移 incumbent。其余已排队候选按需 revalidate，已生成的提案复用原产物，最终结论须绑定新 parent。若通过的候选改变 topology、图、Shape 或缓存布局，标记 changes_execution_shape 为 true，调度器返回 REPROFILE_REQUIRED，停止新派发，收齐在途 CPU 产物。外层重新采集并审定新计划、新任务 ID，合同变化时另建账本。
 
-进程组清理不确定、控制器中断或回滚未确认时保留 .busy 标记。先确认本次进程、设备和服务实际状态。仍为 ACTIVE 时使用 `serial_acceptance.py --ledger DIR abort --report FILE`，报告需含当前 task、acceptance_id、contract_sha256、baseline_sha256、candidate_sha256、reason（例如 INTERRUPTED）和非空 evidence。执行真实恢复和冒烟后用 confirm-rollback 提交恢复凭据。核实原控制器已退出、资源已回收、账本可继续后，仅清理内容指向此次 run 的 .busy 标记，保留 .lock 文件。不要跳过恢复直接重发。返回码 0 表示本轮完成或 dry-run 成功，2 时查看 FAILED 或 REPROFILE_REQUIRED，异常中断时先检查隔离状态。
+进程组清理不确定、控制器中断或回滚未确认时保留 .busy 标记。先确认本次进程、设备和服务实际状态。仍为 ACTIVE 时使用 `serial_acceptance.py --ledger DIR abort --report FILE`，报告需含当前 task、acceptance_id、contract_sha256、baseline_sha256、candidate_sha256、reason（例如 INTERRUPTED）和非空 evidence。执行真实恢复和冒烟后用 confirm-rollback 提交恢复凭据。核实原控制器已退出、资源已回收、账本可继续后，仅清理内容指向此次 run 的 .busy 标记，保留 .lock 文件。不要跳过恢复直接重发。返回码 0 表示本轮完成或 dry-run 成功，2 时检查 result.json 中的失败、重采或[停止原因](#默认路径与停止条件)，异常中断时先检查隔离状态。

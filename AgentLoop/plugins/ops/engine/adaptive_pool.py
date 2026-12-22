@@ -12,6 +12,7 @@ import re
 import time
 
 from dispatch_operator_tasks import ACTIONS, PLUGINS
+from roadmap import Progress, fingerprint, limits
 from serial_acceptance import atomic, check_evidence, immutable, load, require, transition
 from trial_runner import Quarantine, integrate, invoke, verify_exploration, verify_output
 
@@ -52,7 +53,8 @@ def validate(config, plan, state):
                  "max_compile_concurrency", "timeout_seconds", "backlog_limit"):
         require(positive(config[name]), f"invalid {name}")
     require(config["initial_workers"] <= config["max_workers"], "initial exceeds max")
-    require(config.get("proposal_order", "adaptive") in ("adaptive", "listed"),
+    limits(config)
+    require(config.get("proposal_order", "roadmap") in ("roadmap", "adaptive", "listed"),
             "invalid proposal_order")
     slots = config["slots"]
     require(isinstance(slots, list) and slots and len(slots) == len(set(slots))
@@ -111,8 +113,16 @@ def validate(config, plan, state):
         require(type(estimate) in (int, float) and math.isfinite(estimate) and estimate > 0,
                 "invalid verification estimate")
         require(positive(item.get("priority", 1)), "invalid priority")
-        jobs.append(dict(item, request=ref, contract=state["contract"],
-                         proposal_parent=state["incumbent"], parent=state["incumbent"]))
+        job = dict(item, request=ref, contract=state["contract"],
+                   proposal_parent=state["incumbent"], parent=state["incumbent"],
+                   experiment_key=fingerprint(item, request))
+        if "revisit_evidence" in item:
+            require(Path(item["revisit_evidence"]).is_absolute(), "use absolute evidence paths")
+            ref = immutable(item["revisit_evidence"])
+            evidence = check_evidence(ref)
+            require(isinstance(evidence, dict) and evidence, "missing revisit evidence")
+            job["revisit_evidence"] = ref
+        jobs.append(job)
     return jobs
 
 
@@ -140,6 +150,8 @@ def reserve(config, root, ledger):
 class Pool:
     def __init__(self, config, jobs, root, ledger, state):
         self.cfg, self.root, self.ledger, self.state = config, root, ledger, state
+        self.progress = Progress(config, ledger, state)
+        self.order = config.get("proposal_order", "roadmap")
         self.slots = config["slots"]
         self.limit = min(config["max_workers"], config["max_llm_concurrency"])
         self.width = min(self.limit, config["initial_workers"])
@@ -158,7 +170,7 @@ class Pool:
 
     def call(self, stage, job, slots):
         if stage != "rollback":
-            for key in ("request", "contract", "parent", "propose", "compile"):
+            for key in ("request", "contract", "parent", "propose", "compile", "revisit_evidence"):
                 if key in job:
                     check_evidence(job[key])
         argv = self.cfg["commands"][job["domain"]][stage]
@@ -180,7 +192,7 @@ class Pool:
                    parent=job["parent"]["sha256"])
 
     def select(self):
-        if self.cfg.get("proposal_order") == "listed":
+        if self.order == "listed":
             return self.todo.pop(0)
         # Balance profile priority, smoothed recent success and in-flight work.
         loads = Counter(j["domain"] for _, j, _ in self.running.values())
@@ -189,15 +201,43 @@ class Pool:
         def score(job):
             key = job["domain"]
             outcomes = self.history[key]
-            return job.get("priority", 1) * (1 + sum(outcomes)) / (
+            adaptive = job.get("priority", 1) * (1 + sum(outcomes)) / (
                 (2 + len(outcomes)) * (1 + loads[key]))
+            if self.order == "adaptive":
+                return adaptive
+            return self.progress.rank(job, adaptive)
 
         job = max(self.todo, key=score)
         self.todo.remove(job)
         return job
 
+    def verification_order(self, job):
+        # Subtracting the same current time from every estimate does not affect order.
+        review = self.order == "roadmap" and self.progress.needs_review(job)
+        return review, job["ready_at"] + job.get("verify_seconds", 60)
+
+    def prune(self, queue):
+        keep = []
+        for job in queue:
+            reason = self.progress.blocked(job)
+            if reason:
+                self.results[job["task"]] = reason
+                self.event("skip", task=job["task"], reason=reason, domain=job["domain"])
+            else:
+                keep.append(job)
+        queue[:] = keep
+
     def schedule(self):
         counts = Counter(stage for stage, _, _ in self.running.values())
+        limit = self.progress.stop_reason()
+        if limit:
+            # Never abandon an active deployment, decision or rollback.
+            if not counts["integrate"]:
+                self.stop = limit
+                self.event("stop", reason=limit)
+            return
+        for queue in (self.todo, self.compiles, self.ready, self.verified):
+            self.prune(queue)
         occupied = {s for _, _, slots in self.running.values() for s in slots}
         free = [s for s in self.slots if s not in occupied]
         # A waiting integration drains device work. CPU work can still overlap.
@@ -210,9 +250,7 @@ class Pool:
                 self.launch("integrate", job, self.slots)
         elif not self.verified and not counts["integrate"]:
             while free and self.ready:
-                now = time.monotonic()
-                job = min(self.ready, key=lambda j: j.get("verify_seconds", 60)
-                          - (now - j["ready_at"]))
+                job = min(self.ready, key=self.verification_order)
                 if full_pool(job) and occupied:
                     break
                 self.ready.remove(job)
@@ -226,7 +264,18 @@ class Pool:
         if backlog >= self.cfg["backlog_limit"]:
             return
         while self.todo and counts["propose"] < self.width:
+            if self.progress.deadline_reached():
+                if not self.running:
+                    self.stop = "WALL_CLOCK_LIMIT"
+                break
+            if self.progress.at_capacity():
+                for pending in self.todo:
+                    self.results[pending["task"]] = "TRIAL_LIMIT"
+                self.todo.clear()
+                self.event("stop_proposals", reason="TRIAL_LIMIT")
+                break
             job = self.select()
+            self.progress.started()
             folder = self.root / "tasks" / job["task"]
             folder.mkdir(parents=True)
             job.update(workspace=str(folder), parent=self.state["incumbent"],
@@ -255,7 +304,9 @@ class Pool:
                 decision = entry["decision"]
                 self.results[name] = decision
                 self.history[job["domain"]].append(decision == "ACCEPT")
-                self.event("decision", task=name, decision=decision, reason=entry.get("reason"))
+                self.progress.record(job, decision, self.state)
+                self.event("decision", task=name, decision=decision, reason=entry.get("reason"),
+                           progress=self.progress.summary())
                 if decision == "ACCEPT" and job["changes_execution_shape"]:
                     self.stop = "REPROFILE_REQUIRED"
             elif stage == "verify":
@@ -263,6 +314,7 @@ class Pool:
                 if "trail" in refs:
                     self.event("explored", task=name, trail=refs["trail"])
                 if "stop_reason" in refs:
+                    self.progress.record(job, "STOPPED", self.state)
                     self.results[name] = "STOPPED"
                     self.event("stopped", task=name, reason=refs["stop_reason"])
                     return
@@ -290,6 +342,7 @@ class Pool:
             self.event("failure", task=name, stage=stage, error=repr(exc))
             if stage == "integrate" or isinstance(exc, Quarantine):
                 raise Quarantine(f"reconcile {name} before resuming: {exc}") from exc
+            self.progress.record(job, "FAILED", self.state)
 
     def adapt(self, idle_tick=False):
         before = self.width
@@ -315,8 +368,15 @@ class Pool:
                     self.schedule()
         for job in self.todo + self.compiles + self.ready + self.verified:
             self.results[job["task"]] = self.stop or "UNSCHEDULED"
-        return {"status": self.stop or ("FAILED" if "FAILED" in self.results.values()
-                                        or "ABORT" in self.results.values() else "COMPLETE"),
+        outcomes = set(self.results.values())
+        status = "COMPLETE"
+        if outcomes & {"DUPLICATE", "DOMAIN_SUSPENDED"}:
+            status = "REVIEW_REQUIRED"
+        if "TRIAL_LIMIT" in outcomes:
+            status = "TRIAL_LIMIT"
+        if outcomes & {"FAILED", "ABORT"}:
+            status = "FAILED"
+        return {"status": self.stop or status, "progress": self.progress.summary(),
                 "tasks": self.results, "peak": dict(self.peak),
                 "incumbent": self.state["incumbent"], "seconds": time.monotonic() - self.started}
 
@@ -326,7 +386,11 @@ def run(config, plan, root, ledger, dry_run=False):
     state = load(ledger / "acceptance_state.json")
     jobs = validate(config, plan, state)
     if dry_run:
-        return {"status": "PLAN_ONLY", "tasks": [j["task"] for j in jobs],
+        progress = Progress(config, ledger, state)
+        return {"status": "PLAN_ONLY", "progress": progress.summary(),
+                "stop": progress.stop_reason() or ("TRIAL_LIMIT" if progress.at_capacity() else None),
+                "blocked": {j["task"]: reason for j in jobs if (reason := progress.blocked(j))},
+                "tasks": [j["task"] for j in jobs],
                 "max_sessions": min(config["max_workers"], config["max_llm_concurrency"])}
     root.mkdir(parents=True, exist_ok=False)
     with reserve(config, root, ledger):

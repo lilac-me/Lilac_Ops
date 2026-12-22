@@ -7,7 +7,7 @@ description: Optimize vLLM-Ascend end-to-end inference with evidence-driven expe
 
 从本文件的实际路径向上定位 AgentLoop 根目录（项目 init 使用符号链接）。遵循 [优化原则](../agentloop-optimization-principles/SKILL.md)。按用户指定的模型、精度、负载与探索范围执行。Codex 等外层 Agent 负责模型运行、热点发现、输入准备、集成验证和恢复；DeepSeek 等用户指定的优化模型通过已有 API/Agent CLI 调用原版 CANNBot 做数值实现与原版验证，外层不干扰其内层迭代。
 
-**由 Agent 选择优化路径。** 固定用户明确要求和公平对照条件，检查现有配置是否产生了可消除的开销。并行、图、通信、调度、算子等没有固定先后顺序。发现明显的 Host 同步可以直接验证，看到通信暴露也可先质疑切分。系统方向参考 [agentloop-infer-system-opt](../inference-model-skills/system-optimization/agentloop-infer-system-opt/SKILL.md)。仅使用实际安装并核实的上游原子能力，不嵌套全局 workflow。
+**按[默认优化路径](../agentloop-optimization-principles/SKILL.md#默认优化路径)选点。** 并行 → 下发 → 图 → 计算 → 通信 → PD → 池化 → 投机。先核对用户约束与基线。证据相当时按顺序选，有明确瓶颈时直接跳转，允许跳过、回访或扩展方向。无需逐项上机。系统方向参考 [agentloop-infer-system-opt](../inference-model-skills/system-optimization/agentloop-infer-system-opt/SKILL.md)。仅使用实际安装并核实的上游原子能力，不嵌套全局 workflow。
 
 **更新前后都可以发现新机会。** 结合真实 trace 选择值得验证的假设。能安全热更时先确认各 rank 实际命中，否则重新捕图或重启。依据实测差异决定继续、换方向或停止。需先付出局部代价才能验证的组合可用[多步探索](../../docs/v3-adaptive-pool.md#多步探索)，只让最终组合参与正式验收。
 
@@ -20,7 +20,7 @@ description: Optimize vLLM-Ascend end-to-end inference with evidence-driven expe
 3. **调用原版 CANNBot。** 每个 Worker 交付一个算子或最小融合组；多个 Worker 可并行探索：Triton 用 `triton-op-generator`，AscendC/CANN 原生用 `tilelang2ascendc-ops-generator`。核对实际安装入口和版本，交付源码（不可见时提供真实调用）、阶段/形状频次、dtype/stride/layout、真实原实现的完整性能基线、独立数值 reference、运行模式及设备。MoE GMM 补充真实每专家行数、group 编码和权重布局；attention 按实际接口补齐稀疏索引、有效长度、block table、mask 和 KV 布局等必要数据，不能仅凭 shape 造输入。记录原会话与执行身份；让优化模型自主迭代，外层不改写其数值实现；各 Worker 必须使用互不覆盖的任务目录与独立会话。交付必须走该插件原版 verify skills 及配套 benchmark，精度全过再测性能；外层补测不能替代。保留原始结果与实测产物，CLI 退出不等于验收通过。
 4. **有收益就保留，否则复用原实现。** 按 [验证与收益记录](../../docs/e2e-acceptance.md) 检查精度、完整调用成本和真实 eager/graph 工作集。融合核对消费者、原地状态、中间舍入和通信依赖。精度通过且有实测收益，只在对应 phase/shape/mode 启用，并用执行证据确认命中；其余保留原分支，CANN 算子复用原 CANN 调用。局部收益登记适用范围，阶段收益保留为该阶段下一轮版本，不要求 prefill/decode 共用实现。精度失败立即撤回，独立候选无收益则恢复原实现。多步探索中仅允许通过保护检查的中间产物作为下一步输入；没有新证据不反复重试。
 5. **并行探索、串行整网验收。** 多候选先进入 Validated Candidate Queue，使用 [serial_acceptance.py](../../plugins/ops/engine/serial_acceptance.py) 单 Writer 逐个对当前 incumbent 做隔离集成、独立 AISBench 及 Accept/Rollback；本工具只管理凭据和状态，不自动修改模型或运行 AISBench。没有明确整网收益则不进入默认保留组合；局部有效的候选单独归档。拒绝后必须实际恢复 incumbent 并提交 rollback receipt，才能继续下一个。 多 Worker 的候选先单独验收和记录，不能并发覆盖共享模型，也不能把各候选局部收益相加。 值得接入的候选用同一负载和验收协议的 AISBench 测阶段效果及整网增量；已有有效对照可直接复用。组合变更后和本轮收尾时，对照当前保留组合与最初基线，分别记录单算子、prefill、decode、mixed 和整网结果。只报实际测得的组合收益，不相加局部加速比。另一阶段的退化不能直接否决本阶段分支；定位并回退受影响路径，再测实际组合。无整网增益也保留已验证的局部适用点，继续下一热点。
-6. **推进、恢复或收尾。** 采纳改变执行路径后更新目标阶段的热点；未采纳时复用当前基线的队列，耗尽或证据过期才重采。异常按 [恢复流程](references/runtime-recovery.md) 处理：在已有授权内恢复资源和实验，沿用原会话与产物，不从头重做。达到用户的点数/时间/无进展边界后，完成必要对照、归档与任务自身的清理，再停止扩展；失败和无收益点也计入探索，不为凑成功数无限新增候选。
+6. **推进、恢复或收尾。** 复用同一 ledger。先看 dry-run 的 stop 和 blocked，再看 result.json 的 progress。方向进入 review 时对照其他机会，暂停后有新证据才回访，触及[全局边界](../../docs/v3-adaptive-pool.md#默认路径与停止条件)就停止扩展。 采纳改变执行路径后更新目标阶段的热点；未采纳时复用当前基线的队列，耗尽或证据过期才重采。异常按 [恢复流程](references/runtime-recovery.md) 处理：在已有授权内恢复资源和实验，沿用原会话与产物，不从头重做。达到用户的点数/时间/无进展边界后，完成必要对照、归档与任务自身的清理，再停止扩展；失败和无收益点也计入探索，不为凑成功数无限新增候选。
 
 V3 通过 trial_runner.py 连接外部隔离部署、实测命中、精度和 AISBench 配对测量。未命中、精度失败或超时，使用 abort 进入待回滚，恢复确认前禁止下一次接入。看到 REPROFILE_REQUIRED 后先按新版本刷新真实证据。看到 QUARANTINED 后先检查进程、设备与账本，禁止无条件重跑。
 
