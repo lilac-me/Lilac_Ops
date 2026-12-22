@@ -1,0 +1,20 @@
+{
+  "version": "r15",
+  "validation_status": "historical cosine validation; no strict FP32 64-case certification",
+  "selection": "GDN entry point, transitive relative Python imports, and package initializers; source bytes unchanged",
+  "sha256": {
+    "__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "chunk_gated_delta_rule_mm.py": "7375dff1984f91098857be104c49ad649ea6b5de25d2d35d3ee5842b7048ce9a",
+    "triton/__init__.py": "ded44e84afffa4926d604c36c65406363761c3f9693c6dfb0c4af3d88edcbd97",
+    "triton/chunk_delta_h.py": "a52042d83d443e758ac75c008cbfbcc5fc96e65793cfdfe8e6d30c78ea54ae99",
+    "triton/chunk_o.py": "b22c81d85ebb9ea622320046d0aa7278c6ae632c09ed3cf11008d0f9fbb8ec74",
+    "triton/chunk_scaled_dot_kkt.py": "6d657166ea601613b5aaaf79cdf81d9531da8d4fd76b535db7cb30449d8fedaa",
+    "triton/cumsum.py": "7fe743ebcac29ea3abc812ed69eeaabc0c4207825f9e7819f81a4b819ed5bbf5",
+    "triton/solve_tril.py": "ce5c8402756dd36845f6c6cbbab7b93eef92d954e841bfb7987809ea26c55067",
+    "triton/utils.py": "c422d015e7caa78cf0756a0fb8bc7583dab3ac94c2bea0f61e4a1b0eba34126a",
+    "triton/wy_fast.py": "25ee61fc51b9cf5662b302e9af9d05ae6d433010274726838f24dd27e60454b8",
+    "triton_core/__init__.py": "6c805b7b7bbaaef8b4c3485afa650c40431888dcdd6c700a990fe13943b4e3ba",
+    "triton_core/l2norm.py": "e7226c55bdd050868cfd8540cfcd846fa3917b70f24eb1b3c45a45b848605898",
+    "triton_core/utils.py": "bfa8087fc95c8b661f123efc016fcaf9165c8ba3bf2f10265d3f30c88f48c6da"
+  }
+}
