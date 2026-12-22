@@ -52,7 +52,7 @@ targets-repo:
 
 ## 使用方式
 
-- 直接调用：`/mindspeed-agent:vllm-ascend-benchmark`
+- 在 AgentLoop 中指定 `vllm-ascend-benchmark` 技能。
 - 描述 benchmark 需求，由 Claude 自动匹配调用
 
 ## 操作步骤
