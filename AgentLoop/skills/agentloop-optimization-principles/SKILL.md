@@ -3,9 +3,11 @@ name: agentloop-optimization-principles
 description: Shared decision rules for this AgentLoop inference branch. Use with agentloop-infer-opt to select bounded experiments, retain phase-specific improvements, measure whole-model gains, and resume or close work without repeating failed attempts.
 ---
 
-# 推理优化原则（V3）
+# 推理优化原则（V4）
 
 流程入口是 [agentloop-infer-opt](../agentloop-infer-opt/SKILL.md)。本文件只规定决策边界，不另起优化循环。
+
+[V4 多轮控制器](../../docs/v4-inference.md) 在每轮采集后重新选点。依据观察、可变因素和否定条件提出假设。把跨任务经验当作线索，不能复用验收凭据。检查上次收益是否兑现、瓶颈是否转移、现有通信和切分能否消除。缺少等待区间时保留未知值。最终只报告初始版本与最终版本直接复测通过的收益。
 
 ## 默认优化路径
 

@@ -142,7 +142,7 @@ def comparison(root, job, binding):
     require(results["acceptance_id"] == job["acceptance_id"], "stale AISBench run")
     require(results["deployed_candidate_sha256"] == job["candidate"]["sha256"],
             "deployment mismatch")
-    if "exploration" in job:
+    if "exploration" in job or "deployment" in job or "baseline_sha256" in results:
         require(results.get("baseline_sha256") == binding["baseline_sha256"],
                 "compare the full branch with the incumbent")
     pairs = results["pairs"]
@@ -150,7 +150,7 @@ def comparison(root, job, binding):
     guards = {"workload": True}
     primary = spec.get("primary", "output_token_throughput")
     rates = {"baseline": [], "candidate": []}
-    sources, seen = [], set()
+    sources, seen, samples = [], set(), []
     for pair in pairs:
         for side in rates:
             path = (root / pair[side]).resolve(strict=True)
@@ -161,6 +161,7 @@ def comparison(root, job, binding):
                 require(key not in seen, "reused measurement")
                 seen.add(key)
             result = read_result(path, spec["requests"], spec["input_tokens"], spec["output_tokens"])
+            samples.append(dict(side=side, metrics=result["metrics"]))
             sources.extend(result["sources"])
             m = result["metrics"]
             require(primary in ("output_token_throughput", "request_throughput")
@@ -173,7 +174,8 @@ def comparison(root, job, binding):
                     guards[name] = guards.get(name, True) and m[name] <= limit
     return dict(binding, deployed_candidate_sha256=results["deployed_candidate_sha256"],
                 baseline_rates=rates["baseline"], candidate_rates=rates["candidate"],
-                guards=guards, sources=sources, threshold=spec.get("threshold", 0),
+                guards=guards, sources=sources, samples=samples,
+                threshold=max(spec.get("threshold", 0), job.get("noise_floor", 0)),
                 whole_model_correctness_passed=results["whole_model_correctness_passed"],
                 local_gain_verified=results.get("local_gain_verified", False))
 

@@ -1,9 +1,12 @@
 import sys
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from _common import select_devices
+# The profile collector also ships a module named _common. Keep this import local.
+with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1]), *sys.path]), patch.dict(sys.modules):
+    sys.modules.pop("_common", None)
+    from _common import select_devices
 
 
 class DeviceVisibilityTests(unittest.TestCase):

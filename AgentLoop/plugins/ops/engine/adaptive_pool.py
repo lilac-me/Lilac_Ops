@@ -28,7 +28,7 @@ def positive(n):
     return type(n) is int and n > 0
 
 
-def validate(config, plan, state):
+def validate_config(config, state):
     require(not state["active"] and not state["rollback_required"], "recover ledger first")
     check_evidence(state["incumbent"])
     spec = check_evidence(state["contract"])["aisbench"]
@@ -60,6 +60,10 @@ def validate(config, plan, state):
     require(isinstance(slots, list) and slots and len(slots) == len(set(slots))
             and all(IDENTIFIER.fullmatch(x) for x in slots), "expected distinct slots")
     require(Path(config["lock_dir"]).is_absolute(), "shared lock_dir must be absolute")
+
+
+def validate(config, plan, state):
+    validate_config(config, state)
     require(plan["parent_sha256"] == state["incumbent"]["sha256"] and
             plan["contract_sha256"] == state["contract"]["sha256"], "stale plan")
     require(isinstance(plan["tasks"], list) and plan["tasks"], "empty plan")
@@ -99,6 +103,7 @@ def validate(config, plan, state):
         if domain == "parallel":
             require(item["changes_execution_shape"], "parallel changes require reprofiling")
         ref = immutable(item["request"])
+        require(ref["sha256"] == item.get("request_sha256", ref["sha256"]), "request changed")
         request = check_evidence(ref)
         require(isinstance(request, dict) and request, "missing reviewed request")
         route = request.get("route")
@@ -119,6 +124,7 @@ def validate(config, plan, state):
         if "revisit_evidence" in item:
             require(Path(item["revisit_evidence"]).is_absolute(), "use absolute evidence paths")
             ref = immutable(item["revisit_evidence"])
+            require(ref["sha256"] == item.get("revisit_sha256", ref["sha256"]), "revisit changed")
             evidence = check_evidence(ref)
             require(isinstance(evidence, dict) and evidence, "missing revisit evidence")
             job["revisit_evidence"] = ref
@@ -381,6 +387,19 @@ class Pool:
                 "incumbent": self.state["incumbent"], "seconds": time.monotonic() - self.started}
 
 
+def run_reserved(config, plan, root, ledger, state, jobs):
+    """Execute under a caller-held reserve(), including between-wave fencing in V4."""
+    require(load(ledger / "acceptance_state.json") == state, "ledger changed before launch")
+    atomic(root / "plan.json", plan)
+    try:
+        result = Pool(config, jobs, root, ledger, state).run()
+    except BaseException as exc:
+        atomic(root / "result.json", {"status": "QUARANTINED", "error": repr(exc)})
+        raise
+    atomic(root / "result.json", result)
+    return result
+
+
 def run(config, plan, root, ledger, dry_run=False):
     root, ledger = Path(root).resolve(), Path(ledger).resolve()
     state = load(ledger / "acceptance_state.json")
@@ -394,15 +413,7 @@ def run(config, plan, root, ledger, dry_run=False):
                 "max_sessions": min(config["max_workers"], config["max_llm_concurrency"])}
     root.mkdir(parents=True, exist_ok=False)
     with reserve(config, root, ledger):
-        require(load(ledger / "acceptance_state.json") == state, "ledger changed before launch")
-        atomic(root / "plan.json", plan)
-        try:
-            result = Pool(config, jobs, root, ledger, state).run()
-        except BaseException as exc:
-            atomic(root / "result.json", {"status": "QUARANTINED", "error": repr(exc)})
-            raise
-        atomic(root / "result.json", result)
-        return result
+        return run_reserved(config, plan, root, ledger, state, jobs)
 
 
 if __name__ == "__main__":

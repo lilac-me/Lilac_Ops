@@ -1,8 +1,12 @@
-# AgentLoop Inference Optimization V3
+# AgentLoop Inference Optimization V4
 
 本目录只处理 **vLLM-Ascend 推理整网优化**。唯一入口是 [agentloop-infer-opt](skills/agentloop-infer-opt/SKILL.md)，系统配置探索见 [agentloop-infer-system-opt](skills/inference-model-skills/system-optimization/agentloop-infer-system-opt/SKILL.md)，决策与验收遵循 [优化原则](skills/agentloop-optimization-principles/SKILL.md) 及 [V3 动态调度](docs/v3-adaptive-pool.md)。
 
-## V3 决策与验收
+## V4 多轮入口
+
+按 [V4 接入说明](docs/v4-inference.md) 准备可信的运行、采集、探测和 Worker 命令。使用 optimization_loop.py 编排 A/A、阶段分析、可选的模型提案、复测和恢复。先 dry-run，使用隔离服务。沿用同一账本，最终以初始版与保留版的直接测量为准。遇到 FINAL_REVIEW_REQUIRED 不发布，遇到 QUARANTINED 先核实设备和账本。只有明确提供的现场命令才可执行。没有多轮适配时保留原有单轮入口。
+
+## 决策与验收
 
 1. **确定配置并建基线**：固定模型/精度、真实负载、实际资源与拓扑、SLO；无 profiler 的 AISBench 基线。
 2. **主动审视基线。** 用户锁定的约束不变，已有切分、图、多流、调度等配置可以质疑。证据相当时按并行 → 下发 → 图 → 计算 → 通信 → PD → 池化 → 投机选点。有明确瓶颈可直接跳转、回访或扩展，无须逐项上机。必要时调用**实际安装并核实版本**的 CANNBot `model-infer-parallel-analysis/impl`、`model-infer-graph-mode`、`model-infer-multi-stream` 和 `model-infer-perf-breakdown` 原子能力。不能嵌套第二个全局 SOTA workflow，也不能把尚未安装/验证的上游能力称为已执行。

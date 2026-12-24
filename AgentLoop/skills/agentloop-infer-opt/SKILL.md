@@ -3,9 +3,11 @@ name: agentloop-infer-opt
 description: Optimize vLLM-Ascend end-to-end inference with evidence-driven experiments, optional isolated multi-step exploration, adaptive multi-domain scheduling, CANNBot kernel verification and AISBench acceptance.
 ---
 
-# 推理整网性能优化（V3）
+# 推理整网性能优化（V4）
 
 从本文件的实际路径向上定位 AgentLoop 根目录（项目 init 使用符号链接）。遵循 [优化原则](../agentloop-optimization-principles/SKILL.md)。按用户指定的模型、精度、负载与探索范围执行。Codex 等外层 Agent 负责模型运行、热点发现、输入准备、集成验证和恢复；DeepSeek 等用户指定的优化模型通过已有 API/Agent CLI 调用原版 CANNBot 做数值实现与原版验证，外层不干扰其内层迭代。
+
+**多轮入口。** 参考 [V4 接入说明](../../docs/v4-inference.md) 和当前 checkout 的真实命令。把用户给出的模型、精度、资源、流量、SLO、允许修改的范围和停止条件转为合同与配置。可信站点适配器已接通时优先使用 optimization_loop.py，复用同一账本，按反馈提出下一轮可证伪假设。模型只能提出已授权领域的实验，不能替换站点命令。先确认 A/A 和恢复路径。汇报以 summary.md、原始 AISBench 样本、实机命中和最终直接对照为准。缺少适配时指出具体缺项，保留单轮流程。
 
 **按[默认优化路径](../agentloop-optimization-principles/SKILL.md#默认优化路径)选点。** 并行 → 下发 → 图 → 计算 → 通信 → PD → 池化 → 投机。先核对用户约束与基线。证据相当时按顺序选，有明确瓶颈时直接跳转，允许跳过、回访或扩展方向。无需逐项上机。系统方向参考 [agentloop-infer-system-opt](../inference-model-skills/system-optimization/agentloop-infer-system-opt/SKILL.md)。仅使用实际安装并核实的上游原子能力，不嵌套全局 workflow。
 
@@ -13,7 +15,7 @@ description: Optimize vLLM-Ascend end-to-end inference with evidence-driven expe
 
 **动态 Worker 调度**。按 [V3 接入说明](../../docs/v3-adaptive-pool.md) 在实际 API、编译、设备、时间和任务预算内生成计划。系统阶段可同时分析多个方向；运行时根据未掩盖的通信、Graph 回退、Host 同步、调度和 KV 压力等分配相应专项 Worker。算子阶段可并行多个相互独立的同领域热点。保持每个假设可追溯、独立目录和会话，按变更范围声明 changes_execution_shape。不得把会话数与设备槽数绑定，不预设三个任务。
 
-实际有分阶段命令时先 dry-run，再用 adaptive_pool.py 编排。每个任务在无设备条件下提案和可选离线编译，按需申请设备验证。系统 Worker 调用已核验的专项工具，算子 Worker 保持原版 CANNBot 验证标准。无分阶段命令时走 [V2 兼容派发](../../docs/v2-system-first.md)，整个 CLI 占用独立设备。无硬隔离时设备阶段串行。下列第 3、4 步中的算子专属规则仅适用于算子候选。
+使用单轮兼容入口时先 dry-run，再用 adaptive_pool.py 编排。每个任务在无设备条件下提案和可选离线编译，按需申请设备验证。系统 Worker 调用已核验的专项工具，算子 Worker 保持原版 CANNBot 验证标准。无分阶段命令时走 [V2 兼容派发](../../docs/v2-system-first.md)，整个 CLI 占用独立设备。无硬隔离时设备阶段串行。下列第 3、4 步中的算子专属规则仅适用于算子候选。
 
 1. **建立可恢复的基线。** 复用现有 serving、benchmark、profiling skills，新模型/环境先做一次 [最小就绪检查](references/runtime-recovery.md#新模型或环境首次接入)，沿实际服务、测量和采集路径跑通就开始；同环境复用检查结果。冻结模型/权重、软件环境、物理机器、精度、请求及采样条件，记录基线的并行与 graph/cache 配置；用无 profiler 的 AISBench 建立基线。保存最初版本、各阶段当前保留版本、候选队列及结果到节点外。用户允许 config/dummy 性能实验时，按 [dummy 实验说明](references/dummy-performance.md) 执行并注明范围。
 2. **按实际执行路径选点。** 选择算子时采集当前配置的真实 prefill/decode/mixed Shape。系统变化后只刷新受影响的证据。用 scheduler 与设备轨迹关联阶段，通过 `infer_profile_analyze.py --phase auto --phase-evidence …` 获取 prefill、decode、mixed 的耗时、调用数及形状分布。复杂 attention/MoE 计算核（如 SparseFlashMla、GMM）与其他合法融合机会一起按实测热点选点；不因复杂、CANN 内置或已有融合而排除。按用户授权的探索预算选择相互独立的优化点，用实现和验证结果判断优化能力，不先写策略报告或预测收益。缺真实输入、metadata 或 reference 先最小补采；受阻则记录缺项与补齐动作，保留候选并推进其他点，未尝试不算失败或无收益。同一点的反复打磨不计作新点。

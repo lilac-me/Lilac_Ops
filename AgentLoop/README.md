@@ -1,8 +1,20 @@
-# AgentLoop Inference Optimization V3
+# AgentLoop Inference Optimization V4
 
 面向 vLLM-Ascend 的多领域推理优化。沿用 [agentloop-infer-opt](skills/agentloop-infer-opt/SKILL.md) 单一入口与原版 CANNBot。默认按[并行 → 下发 → 图 → 计算 → 通信 → PD → 池化 → 投机](skills/agentloop-optimization-principles/SKILL.md#默认优化路径)寻找机会。明确瓶颈可优先验证，反复无收益时[换方向或停止](docs/v3-adaptive-pool.md#默认路径与停止条件)。可直接消除多余开销，也可在[隔离分支](docs/v3-adaptive-pool.md#多步探索)验证有依赖的多步改动。中间性能可退，最终组合仍须相对当前保留版取得明确收益。跨领域任务按优先级、在途数与近期接受情况分配会话，同时活跃的 Worker 数量可以超过设备数量。
 
-## 快速开始
+## V4 多轮优化
+
+[实机接入与协议](docs/v4-inference.md) · [控制器](plugins/ops/engine/optimization_loop.py) · [独立进程演示](plugins/ops/engine/tests/simulate_v4.py)
+
+使用同一账本完成 A/A 校准、阶段 Profiling、假设选择、并发开发、串行验收、失败恢复和最终组合复测。可向外层模型开放指定方向的提案权限。部署、独立探测、真实 AISBench 和 Worker 需要现场命令。先离线检查，模拟数据只验证流程。
+
+```bash
+D=$(mktemp -d)/demo
+python3 plugins/ops/engine/tests/simulate_v4.py --demo "$D"
+cat "$D/run/summary.md"
+```
+
+## V3 单轮兼容入口
 
 [动态 Worker 池与适配器接入](docs/v3-adaptive-pool.md) · [优化原则](skills/agentloop-optimization-principles/SKILL.md) · [验收标准](docs/e2e-acceptance.md) · [V2 兼容入口](docs/v2-system-first.md)
 
@@ -33,7 +45,7 @@ codex
 
 在 Agent 中输入：
 
-> 使用 agentloop-infer-opt V3，在实际设备、API 和时间预算内按默认路径选点。有明确瓶颈时优先处理，停滞时复用同一账本换方向或停止。检查基线中能消除的通信、同步和冗余计算，必要时尝试有前置条件的组合，按瓶颈变化决定下一步和停止时机。先核对本机适配器和隔离条件，算子复用原版 CANNBot Verify/Benchmark。逐个接入当前保留版本，确认执行命中、精度、AISBench 增益及 SLO，失败则恢复并核验。变更执行形态时先重采，达到探索边界后收尾。
+> 使用 agentloop-infer-opt V4，在实际设备、API 和时间预算内按默认路径选点。有明确瓶颈时优先处理，停滞时复用同一账本换方向或停止。检查基线中能消除的通信、同步和冗余计算，必要时尝试有前置条件的组合，按瓶颈变化决定下一步和停止时机。先核对本机适配器和隔离条件，算子复用原版 CANNBot Verify/Benchmark。逐个接入当前保留版本，确认执行命中、精度、AISBench 增益及 SLO，失败则恢复并核验。变更执行形态时先重采，达到探索边界后收尾。
 
 Agent 负责按 Skill 编排内部脚本；用户无需手工拼接多个 Python 命令。实际启动参数、真实源码与 NPU 环境不能猜测。双插件仍需在相同 Agent 环境中提前按上游方式安装；init 仅提示项目本地依赖检测结果，不能验证 marketplace/global 安装或 NPU 可用性。现有 Triton 训练链路需要真实 latency Index.md（配置 latency_index）。当前生成/融合的自动集成与推理完整回归编排仍未闭合，不承诺一句话已能全自动完成所有优化。高级 Python 入口保留用于调试。
 
